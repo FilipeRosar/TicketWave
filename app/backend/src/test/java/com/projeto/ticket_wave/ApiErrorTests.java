@@ -26,6 +26,11 @@ import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationJpaRepository;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationMemberJpaEntity;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationMemberJpaRepository;
+import com.projeto.ticket_wave.modules.payments.StripeGateway;
+import com.projeto.ticket_wave.modules.ticketing.domain.enums.PaymentMethod;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.util.HexFormat;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.RequestDispatcher;
@@ -108,6 +113,9 @@ class ApiErrorTests {
     private TransactionTemplate transactions;
 
     @MockitoBean
+    private StripeGateway stripe;
+
+    @MockitoBean
     private JavaMailSender mail;
 
     @MockitoBean
@@ -140,6 +148,8 @@ class ApiErrorTests {
         new SecureRandom().nextBytes(key);
         String encodedKey = Base64.getEncoder().encodeToString(key);
         registry.add("app.organizations.document-key", () -> encodedKey);
+        registry.add("app.stripe.checkout-webhook-secret", () -> "whsec_checkout_fixture");
+        registry.add("app.stripe.connect-webhook-secret", () -> "whsec_connect_fixture");
     }
 
     @Test
@@ -1016,6 +1026,49 @@ class ApiErrorTests {
     }
 
     @Test
+    void switchesOrganizationContextWithSameTokenAndRejectsRevokedMembership() throws Exception {
+        String ownerEmail = "context-owner@example.test";
+        String colleagueEmail = "context-colleague@example.test";
+        String owner = bearerFor(ownerEmail, "11999998471", Role.ROLE_CUSTOMER);
+        String colleague = bearerFor(colleagueEmail, "11999998472", Role.ROLE_CUSTOMER);
+        UUID ownerId = users.findByEmail(ownerEmail).orElseThrow().getId();
+        UUID colleagueId = users.findByEmail(colleagueEmail).orElseThrow().getId();
+        UUID first = organizationFor(ownerId, "Contexto A");
+        UUID second = organizationFor(colleagueId, "Contexto B");
+        organizationMembers.saveAndFlush(
+                new OrganizationMemberJpaEntity(first, colleagueId, OrganizationMemberRole.ADMIN));
+
+        String base = "/v1/api/organizations";
+        String firstContext = base + "/" + first + "/context";
+        String secondContext = base + "/" + second + "/context";
+        String invalidContext = base + "/" + UUID.randomUUID() + "/context";
+        expectError(mvc.perform(get(base)), 401, base);
+        mvc.perform(get(base).header(HttpHeaders.AUTHORIZATION, colleague))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get(firstContext).header(HttpHeaders.AUTHORIZATION, colleague))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.organization.role").value("ADMIN"))
+                .andExpect(jsonPath("$.onboarding").doesNotExist());
+        mvc.perform(get(secondContext).header(HttpHeaders.AUTHORIZATION, colleague))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.organization.role").value("OWNER"))
+                .andExpect(jsonPath("$.onboarding.id").value(second.toString()));
+        expectError(mvc.perform(get(invalidContext).header(HttpHeaders.AUTHORIZATION, colleague)), 403, invalidContext);
+        expectError(mvc.perform(get(secondContext).header(HttpHeaders.AUTHORIZATION, owner)), 403, secondContext);
+
+        String members = base + "/" + first + "/members";
+        mvc.perform(delete(members + "/" + colleagueId).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isNoContent());
+        expectError(mvc.perform(get(firstContext).header(HttpHeaders.AUTHORIZATION, colleague)), 403, firstContext);
+        expectError(mvc.perform(get(members).header(HttpHeaders.AUTHORIZATION, colleague)), 403, members);
+        mvc.perform(get(base).header(HttpHeaders.AUTHORIZATION, colleague))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(second.toString()));
+    }
+
+    @Test
     void organizationRolesAreContextualAndConcurrentRemovalKeepsAnActiveOwner() throws Exception {
         String owner = bearerFor("rbac-owner@example.test", "11999998431", Role.ROLE_CUSTOMER);
         String colleague = bearerFor("rbac-colleague@example.test", "11999998432", Role.ROLE_CUSTOMER);
@@ -1023,6 +1076,8 @@ class ApiErrorTests {
         UUID colleagueId = users.findByEmail("rbac-colleague@example.test").orElseThrow().getId();
         UUID organizationA = organizationFor(ownerId, "RBAC A");
         UUID organizationB = organizationFor(ownerId, "RBAC B");
+        organizationMembers.saveAndFlush(new OrganizationMemberJpaEntity(organizationA, colleagueId, OrganizationMemberRole.OPERADOR));
+        organizationMembers.saveAndFlush(new OrganizationMemberJpaEntity(organizationB, colleagueId, OrganizationMemberRole.OPERADOR));
         String a = "/v1/api/organizations/" + organizationA + "/members";
         String b = "/v1/api/organizations/" + organizationB + "/members";
 
@@ -1143,6 +1198,179 @@ class ApiErrorTests {
                         VerificationStatus.IN_REVIEW, VerificationStatus.APPROVED);
         assertThat(history.getFirst().getActorId()).isEqualTo(users.findByEmail(ownerEmail).orElseThrow().getId());
         assertThat(history.getLast().getActorId()).isEqualTo(users.findByEmail(reviewerEmail).orElseThrow().getId());
+    }
+
+    @Test
+    @Transactional
+    void stripeConnectAndCheckoutUseSignedWebhooksAndFulfillOnlyOnce() throws Exception {
+        String email = "stripe-owner@example.test";
+        String owner = bearerFor(email, "11999998461", Role.ROLE_CUSTOMER);
+        String buyer = bearerFor("stripe-buyer@example.test", "11999998462", Role.ROLE_CUSTOMER);
+        UUID organization = organizationFor(users.findByEmail(email).orElseThrow().getId(), "Stripe sandbox");
+        String account = "acct_ticketwave_fixture";
+        String receiving = "/v1/api/organizations/" + organization + "/receiving/onboarding";
+        expectError(mvc.perform(post(receiving).header(HttpHeaders.AUTHORIZATION, owner)), 409, receiving);
+        expectError(mvc.perform(post(receiving).header(HttpHeaders.AUTHORIZATION, buyer)), 403, receiving);
+        entityManager.createQuery("UPDATE OrganizationJpaEntity SET verificationStatus = 'APPROVED' WHERE id = :id")
+                .setParameter("id", organization).executeUpdate();
+        entityManager.clear();
+        when(stripe.createAccount(organization)).thenReturn(account);
+        when(stripe.onboarding(account)).thenReturn("https://connect.stripe.com/setup/test");
+        mvc.perform(post(receiving).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.url").value("https://connect.stripe.com/setup/test"));
+        assertThat(organizations.findById(organization).orElseThrow().getFinancialStatus())
+                .isEqualTo(OrganizationFinancialStatus.PENDING);
+
+        String eventPath = "/v1/api/event";
+        var draft = json.readValue(eventWithReferences("""
+                {"title":"Evento Stripe","shortDescription":"Resumo","description":"Descrição",
+                 "startDate":"2099-01-01T10:00:00","endDate":"2099-01-01T11:00:00",
+                 "capacity":5,"ticketPrice":25,"eventType":"PRESENTIAL",
+                 "categoryId":"00000000-0000-0000-0000-000000000001",
+                 "venueId":"00000000-0000-0000-0000-000000000002"}
+                """, "-stripe"), ObjectNode.class).put("organizationId", organization.toString());
+        String id = json.readTree(mvc.perform(post(eventPath).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content(draft.toString())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("id").asText();
+        String event = eventPath + "/" + id;
+        String batch = json.readTree(mvc.perform(post(event + "/batches").header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode().put("name", "Lote")
+                        .put("quantity", 5).put("price", 25).put("salesStart", Instant.now().minusSeconds(60).toString())
+                        .put("salesEnd", Instant.now().plusSeconds(3600).toString()).toString()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asText();
+        expectError(mvc.perform(patch(event + "/publish").header(HttpHeaders.AUTHORIZATION, owner)), 409, event + "/publish");
+
+        String connect = "/v1/api/stripe/webhooks/connect";
+        String accountEvent = """
+                {"type":"account.updated","livemode":false,"account":"%s","data":{"object":{"id":"%s"}}}
+                """.formatted(account, account);
+        expectError(mvc.perform(post(connect).contentType(MediaType.APPLICATION_JSON).content(accountEvent)), 401, connect);
+        when(stripe.receivingEnabled(account)).thenReturn(true);
+        signedStripe(connect, accountEvent, "whsec_connect_fixture").andExpect(status().isNoContent());
+        mvc.perform(patch(event + "/publish").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk());
+        when(stripe.checkout(any(UUID.class), org.mockito.ArgumentMatchers.eq(5000L),
+                org.mockito.ArgumentMatchers.eq(PaymentMethod.PIX), org.mockito.ArgumentMatchers.eq(account)))
+                .thenReturn(new StripeGateway.Session("cs_test_pix_fixture", "https://checkout.stripe.com/c/pay/test"));
+        String checkout = "/v1/api/orders/checkout";
+        String request = json.createObjectNode().put("requestId", UUID.randomUUID().toString()).put("batchId", batch)
+                .put("quantity", 2).put("paymentMethod", "PIX").toString();
+        String response = mvc.perform(post(checkout).header(HttpHeaders.AUTHORIZATION, buyer)
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String orderId = json.readTree(response).get("orderId").asText();
+        mvc.perform(post(checkout).header(HttpHeaders.AUTHORIZATION, buyer)
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(orderId));
+        String order = "/v1/api/orders/" + orderId;
+        expectError(mvc.perform(get(order).header(HttpHeaders.AUTHORIZATION, owner)), 404, order);
+
+        String webhook = "/v1/api/stripe/webhooks/checkout";
+        String payment = """
+                {"type":"checkout.session.completed","livemode":false,"data":{"object":{
+                  "object":"checkout.session","id":"cs_test_pix_fixture","mode":"payment","currency":"brl",
+                  "amount_total":5000,"payment_status":"unpaid","metadata":{"order_id":"%s"}}}}
+                """.formatted(orderId);
+        signedStripe(webhook, payment, "whsec_checkout_fixture").andExpect(status().isNoContent());
+        mvc.perform(get(order).header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        String success = payment.replace("checkout.session.completed","checkout.session.async_payment_succeeded")
+                .replace("\"unpaid\"", "\"paid\"");
+        expectError(signedStripe(webhook, success.replace("5000", "50"), "whsec_checkout_fixture"), 409, webhook);
+        signedStripe(webhook, success, "whsec_checkout_fixture").andExpect(status().isNoContent());
+        signedStripe(webhook, success, "whsec_checkout_fixture").andExpect(status().isNoContent());
+        mvc.perform(get(order).header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+        assertThat(entityManager.createQuery("SELECT count(t) FROM Ticket t WHERE t.order.id = :id", Long.class)
+                .setParameter("id", UUID.fromString(orderId)).getSingleResult()).isEqualTo(2L);
+
+        when(stripe.checkout(any(UUID.class), org.mockito.ArgumentMatchers.eq(2500L),
+                org.mockito.ArgumentMatchers.eq(PaymentMethod.CREDIT_CARD), org.mockito.ArgumentMatchers.eq(account)))
+                .thenReturn(new StripeGateway.Session("cs_test_card_fixture", "https://checkout.stripe.com/c/pay/card"));
+        String card = json.createObjectNode().put("requestId", UUID.randomUUID().toString()).put("batchId", batch)
+                .put("quantity", 1).put("paymentMethod", "CREDIT_CARD").toString();
+        String cardId = json.readTree(mvc.perform(post(checkout).header(HttpHeaders.AUTHORIZATION, buyer)
+                .contentType(MediaType.APPLICATION_JSON).content(card)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("orderId").asText();
+        String cardEvent = payment.replace(orderId, cardId).replace("cs_test_pix_fixture", "cs_test_card_fixture")
+                .replace("5000", "2500").replace("\"unpaid\"", "\"paid\"");
+        signedStripe(webhook, cardEvent, "whsec_checkout_fixture").andExpect(status().isNoContent());
+        mvc.perform(get("/v1/api/orders/" + cardId).header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+
+        when(stripe.receivingEnabled(account)).thenReturn(false);
+        signedStripe(connect, accountEvent, "whsec_connect_fixture").andExpect(status().isNoContent());
+        expectError(mvc.perform(post(checkout).header(HttpHeaders.AUTHORIZATION, buyer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.readValue(card, ObjectNode.class).put("requestId", UUID.randomUUID().toString()).toString())),
+                409, checkout);
+    }
+
+    private ResultActions signedStripe(String path, String body, String secret) throws Exception {
+        long timestamp = Instant.now().getEpochSecond();
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String signature = HexFormat.of().formatHex(mac.doFinal((timestamp + "." + body).getBytes(StandardCharsets.UTF_8)));
+        return mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                .content(body).header("Stripe-Signature", "t=" + timestamp + ",v1=" + signature));
+    }
+
+    @Test
+    void organizationInvitationIsBoundToRecipientExpiresAndCannotBeReused() throws Exception {
+        String ownerEmail = "invite-owner@example.test";
+        String recipientEmail = "invite-recipient@example.test";
+        String owner = bearerFor(ownerEmail, "11999998501", Role.ROLE_CUSTOMER);
+        String recipient = bearerFor(recipientEmail, "11999998502", Role.ROLE_CUSTOMER);
+        String outsider = bearerFor("invite-outsider@example.test", "11999998503", Role.ROLE_CUSTOMER);
+        UUID userId = users.findByEmail(recipientEmail).orElseThrow().getId();
+        UUID orgId = organizationFor(users.findByEmail(ownerEmail).orElseThrow().getId(), "Organização com convites");
+        String org = "/v1/api/organizations/" + orgId;
+        String issue = org + "/invitations";
+        String accept = "/v1/api/organizations/invitations/accept";
+        String invite = json.createObjectNode().put("email", recipientEmail).put("role", "ADMIN").toString();
+        expectError(mvc.perform(post(issue).header(HttpHeaders.AUTHORIZATION, outsider)
+                .contentType(MediaType.APPLICATION_JSON).content(invite)), 403, issue);
+        expectError(mvc.perform(put(org + "/members/" + userId).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"role":"ADMIN"}
+                        """)), 404, org + "/members/" + userId);
+        String expired = createInvite(issue, owner, invite);
+        transactions.executeWithoutResult(transaction -> entityManager.createQuery("""
+                UPDATE OrganizationInvitationJpaEntity SET expiresAt = :now WHERE organizationId = :id
+                """).setParameter("now", Instant.now().minusSeconds(1)).setParameter("id", orgId).executeUpdate());
+        expectError(mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, recipient)
+                .contentType(MediaType.APPLICATION_JSON).content(expired)), 409, accept);
+
+        String superseded = createInvite(issue, owner, invite);
+        String valid = createInvite(issue, owner, invite);
+        expectError(mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, recipient)
+                .contentType(MediaType.APPLICATION_JSON).content(superseded)), 409, accept);
+        expectError(mvc.perform(post(accept).contentType(MediaType.APPLICATION_JSON).content(valid)), 401, accept);
+        expectError(mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, outsider)
+                .contentType(MediaType.APPLICATION_JSON).content(valid)), 403, accept);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, recipient)
+                    .contentType(MediaType.APPLICATION_JSON).content(valid)).andReturn().getResponse().getStatus());
+            var second = executor.submit(() -> mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, recipient)
+                    .contentType(MediaType.APPLICATION_JSON).content(valid)).andReturn().getResponse().getStatus());
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        mvc.perform(get(org + "/members").header(HttpHeaders.AUTHORIZATION, recipient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        expectError(mvc.perform(post(issue).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content(invite)), 409, issue);
+        mvc.perform(delete(org + "/members/" + userId).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isNoContent());
+        expectError(mvc.perform(get(org + "/members").header(HttpHeaders.AUTHORIZATION, recipient)), 403, org + "/members");
+        expectError(mvc.perform(post(accept).header(HttpHeaders.AUTHORIZATION, recipient)
+                .contentType(MediaType.APPLICATION_JSON).content(valid)), 409, accept);
+    }
+
+    private String createInvite(String path, String owner, String request) throws Exception {
+        var reply = mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andReturn().getResponse().getContentAsString();
+        return json.createObjectNode().put("token", json.readTree(reply).get("url").asText().split("#", 2)[1]).toString();
     }
 
     private UUID organizationFor(UUID ownerId, String name) {

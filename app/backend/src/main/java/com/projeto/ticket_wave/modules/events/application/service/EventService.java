@@ -19,6 +19,8 @@ import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
 import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationOnboardingService;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationPermission;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.security.OrganizationAccess;
+import com.projeto.ticket_wave.modules.ticketing.infrastructure.persistence.CheckoutBatchRepository;
+import com.projeto.ticket_wave.shared.exception.ConflictException;
 import com.projeto.ticket_wave.shared.exception.ForbiddenException;
 import com.projeto.ticket_wave.shared.exception.NotFoundException;
 import jakarta.transaction.Transactional;
@@ -53,6 +55,7 @@ public class EventService {
 
     private final OrganizationOnboardingService organizations;
     private final OrganizationAccess organizationAccess;
+    private final CheckoutBatchRepository ticketBatches;
 
     public EventResponse createEvent(CreateEventRequest request){
         User organizer = currentUser.getCurrentUser();
@@ -103,7 +106,12 @@ public class EventService {
         }
         eventMapper.updateEvent(request, event);
         event.validateDates();
-        if (request.capacity() != null) event.updateCapacity(previousCapacity);
+        if (request.capacity() != null) {
+            event.updateCapacity(previousCapacity);
+            if (request.capacity() < ticketBatches.allocated(id)) {
+                throw new ConflictException("A capacidade não pode ficar abaixo da quantidade alocada aos lotes.");
+            }
+        }
 
         if(request.categoryId() != null){
             Category category = categoryRepository.findById(request.categoryId())
@@ -121,7 +129,9 @@ public class EventService {
         Event event = findManagedEvent(id);
         if (event.isPublishedInCatalog()) return eventMapper.toResponse(event);
         event.publish(LocalDateTime.now(), currentUser.getCurrentUser());
-        if (event.getTicketPrice().signum() > 0) organizations.requireFinancialApproval(event.getOrganizationId());
+        if (event.getTicketPrice().signum() > 0 || ticketBatches.allocated(id) > 0) {
+            organizations.requireFinancialApproval(event.getOrganizationId());
+        }
         return eventMapper.toResponse(eventRepository.save(event));
     }
 

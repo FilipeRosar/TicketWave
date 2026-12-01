@@ -1,9 +1,11 @@
 package com.projeto.ticket_wave.modules.organizations.application.service;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationContextResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationOnboardingResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.UpdateCommercialProfileRequest;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationFinancialStatus;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationStatus;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationJpaEntity;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationJpaRepository;
@@ -33,6 +35,19 @@ public class OrganizationOnboardingService {
     public List<OrganizationOnboardingResponse> list() {
         return organizations.findActiveOwnedBy(currentUser.getCurrentUser().getId()).stream()
                 .map(this::toResponse).toList();
+    }
+
+    public List<OrganizationContextResponse> contexts() {
+        return organizations.findAccessibleContexts(currentUser.getCurrentUser().getId());
+    }
+
+    public OrganizationContextResponse.Active context(UUID organizationId) {
+        var context = organizations.findAccessibleContext(currentUser.getCurrentUser().getId(), organizationId)
+                .orElseThrow(() -> new ForbiddenException("Você não tem acesso a esta organização."));
+        var details = context.role() == OrganizationMemberRole.OWNER
+                ? organizations.findById(organizationId).map(this::toResponse).orElseThrow(this::forbidden)
+                : null;
+        return new OrganizationContextResponse.Active(context, details);
     }
 
     @Transactional

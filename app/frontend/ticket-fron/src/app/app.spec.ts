@@ -314,7 +314,7 @@ describe('Navegação do TicketWave', () => {
       await Promise.resolve();
       harness.detectChanges();
     };
-    http.expectOne(path + '/onboarding').flush([]);
+    http.expectOne(path).flush([]);
     await render();
     const page = harness.routeNativeElement!;
     const registration = page.querySelector('form')!;
@@ -332,7 +332,13 @@ describe('Navegação do TicketWave', () => {
       pending: ['COMMERCIAL_NAME', 'CONTACT_EMAIL', 'FINANCIAL_APPROVAL'],
       verificationStatus: 'PENDING', verificationReason: null, documentAvailable: false,
     };
-    http.expectOne(path + '/onboarding').flush([organization]);
+    const ownerContext = { id: organization.id, name: organization.name, type: 'PF', commercialName: null, role: 'OWNER' };
+    const collaboratorContext = { id: 'organization-two', name: 'Equipe convidada', type: 'PJ', commercialName: null, role: 'ADMIN' };
+    const ownerPath = path + '/organization-one/context';
+    const collaboratorPath = path + '/organization-two/context';
+    http.expectOne(path).flush([ownerContext, collaboratorContext]);
+    await render();
+    http.expectOne(ownerPath).flush({ organization: ownerContext, onboarding: organization });
     await render();
     expect(page.textContent).toContain('Habilitação pendente');
     const profile = page.querySelector<HTMLInputElement>('#commercial-name')!.form!;
@@ -347,7 +353,10 @@ describe('Navegação do TicketWave', () => {
 
     await harness.navigateByUrl('/esqueci-minha-senha');
     await harness.navigateByUrl('/organizador');
-    http.expectOne(path + '/onboarding').flush([saved]);
+    const savedContext = { ...ownerContext, commercialName: saved.commercialName };
+    http.expectOne(path).flush([savedContext, collaboratorContext]);
+    await render();
+    http.expectOne(ownerPath).flush({ organization: savedContext, onboarding: saved });
     await render();
     expect(harness.routeNativeElement!.querySelector<HTMLInputElement>('#commercial-name')!.value).toBe('Agenda da Cidade');
     expect(harness.routeNativeElement!.textContent).toContain('Informar o e-mail de contato');
@@ -360,7 +369,59 @@ describe('Navegação do TicketWave', () => {
     await render();
     expect(harness.routeNativeElement!.querySelector('section[aria-labelledby="verification-title"]')!.textContent)
       .toContain('Em análise');
+    const organizer = harness.routeNativeElement!;
+    const choose = (index: number) => organizer.querySelectorAll<HTMLButtonElement>('.organization')[index].click();
+    choose(1);
+    const selection = http.expectOne(collaboratorPath);
+    expect(selection.request.headers.get('Authorization')).toBe('Bearer access');
+    selection.flush({ organization: collaboratorContext, onboarding: null });
+    await render();
+    expect(organizer.textContent).toContain('Organização ativa · Administrador');
+    expect(organizer.textContent).not.toContain('Gerar convite');
+    expect(organizer.querySelector('#commercial-name')).toBeNull();
+
+    choose(1);
+    http.expectOne(collaboratorPath).flush({ message: 'Você não tem acesso a esta organização.' },
+      { status: 403, statusText: 'Forbidden' });
+    await render();
+    http.expectOne(path).flush([savedContext]);
+    await render();
+    http.expectOne(ownerPath).flush({ organization: savedContext, onboarding: saved });
+    await render();
+    await render();
+    expect(organizer.querySelector('[role="alert"]')?.textContent).toContain('Você não tem acesso');
+    expect(organizer.querySelectorAll('.organization').length).toBe(1);
     expect(session.user()?.role).toBe('ROLE_CUSTOMER');
+    http.verify();
+  });
+
+  it('preserva o convite durante o login e envia o aceite autenticado', async () => {
+    const token = 'a'.repeat(43);
+    const harness = await RouterTestingHarness.create('/convite#' + token);
+    const http = TestBed.inject(HttpTestingController);
+    const signIn = harness.routeNativeElement!.querySelector<HTMLAnchorElement>('a[href^="/entrar"]')!;
+    signIn.click();
+    await harness.fixture.whenStable();
+    const form = harness.routeNativeElement!.querySelector('form')!;
+    (form.elements.namedItem('email') as HTMLInputElement).value = 'teste@example.test';
+    (form.elements.namedItem('password') as HTMLInputElement).value = 'minha-senha';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    http.expectOne('/v1/api/auth/login').flush({ accessToken: 'access', refreshToken: 'refresh', expiresIn: 3600000 });
+    await Promise.resolve();
+    http.expectOne('/v1/api/auth/me').flush({ name: 'Pessoa Teste', email: 'teste@example.test', role: 'ROLE_CUSTOMER' });
+    await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/convite#' + token);
+    harness.routeNativeElement!.querySelector('button')!.click();
+    const request = http.expectOne('/v1/api/organizations/invitations/accept');
+    expect(request.request.body).toEqual({ token });
+    expect(request.request.headers.get('Authorization')).toBe('Bearer access');
+    request.flush({ userId: 'member', name: 'Pessoa Teste', role: 'ADMIN', status: 'ACTIVE' });
+    await Promise.resolve();
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.querySelector('[role="status"]')?.textContent).toContain('Convite aceito');
+    for (const challenge of http.match('/v1/api/auth/google/challenge')) {
+      challenge.flush(null, { status: 204, statusText: 'No Content' });
+    }
     http.verify();
   });
 });

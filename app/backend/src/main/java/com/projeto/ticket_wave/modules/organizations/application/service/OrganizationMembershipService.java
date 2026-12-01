@@ -36,21 +36,21 @@ public class OrganizationMembershipService {
     @Transactional(readOnly = true)
     @PreAuthorize("@organizationAccess.allowed(#organizationId, 'READ_MEMBERS')")
     public List<OrganizationMemberResponse> list(UUID organizationId) {
-        return members.findAllByOrganizationIdOrderByCreatedDateAscIdAsc(organizationId).stream()
-                .map(this::response).toList();
+        return members.listMembers(organizationId);
     }
 
     @Transactional
     @PreAuthorize("@organizationAccess.allowed(#organizationId, 'MANAGE_MEMBERS')")
     public OrganizationMemberResponse assign(UUID organizationId, UUID userId, OrganizationMemberRole role) {
         lockOrganization(organizationId);
-        users.findById(userId).filter(user -> Boolean.TRUE.equals(user.getEnabled()))
+        var user = users.findById(userId).filter(account -> Boolean.TRUE.equals(account.getEnabled()))
                 .orElseThrow(() -> new NotFoundException("Usuário ativo não encontrado."));
         var member = members.findByOrganizationIdAndUserId(organizationId, userId)
-                .orElseGet(() -> new OrganizationMemberJpaEntity(organizationId, userId, role));
+                .filter(existing -> existing.getStatus() == ACTIVE)
+                .orElseThrow(() -> new NotFoundException("Vínculo ativo não encontrado. Envie um convite para adicionar a conta."));
         if (role != OWNER) requireAnotherOwner(member);
         member.activate(role);
-        return response(members.save(member));
+        return new OrganizationMemberResponse(userId, user.getName(), member.getRole(), member.getStatus());
     }
 
     @Transactional
@@ -76,9 +76,5 @@ public class OrganizationMembershipService {
                 && members.countByOrganizationIdAndRoleAndStatus(member.getOrganizationId(), OWNER, ACTIVE) <= 1) {
             throw new ConflictException("A organização deve manter pelo menos um proprietário ativo.");
         }
-    }
-
-    private OrganizationMemberResponse response(OrganizationMemberJpaEntity member) {
-        return new OrganizationMemberResponse(member.getUserId(), member.getRole(), member.getStatus());
     }
 }

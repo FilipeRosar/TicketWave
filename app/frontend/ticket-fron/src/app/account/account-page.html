@@ -17,6 +17,13 @@
     <ng-template #accountPanel>
       <aside class="panel" aria-labelledby="account-details">
         <h2 id="account-details">Dados da conta</h2>
+        @if (orderId; as id) {
+          <section aria-label="Pedido">
+            @if (order(); as result) { <p role="status">{{ orderLabels[result.status] }}</p> }
+            @if (orderError()) { <p role="alert">{{ orderError() }}</p> }
+            <button type="button" class="logout" [disabled]="orderLoading()" (click)="loadOrder(id)">Atualizar pedido</button>
+          </section>
+        }
         <dl>
           <dt>Nome do cadastro</dt>
           <dd>{{ user.name }}</dd>
@@ -40,7 +47,7 @@
   } @else {
     <section class="panel signed-out">
       <p role="status">{{ session.sessionNotice() || 'Entre para acessar sua conta.' }}</p>
-      <a class="sign-in" routerLink="/entrar">Entrar</a>
+      <a class="sign-in" routerLink="/entrar" [queryParams]="orderId ? { pedido: orderId } : {}">Entrar</a>
     </section>
   }
 </main>

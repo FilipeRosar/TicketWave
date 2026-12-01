@@ -13,6 +13,9 @@ import { GoogleSignIn } from './google-sign-in';
 })
 export class AuthPage {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute).snapshot;
+  private readonly orderId = this.route.queryParamMap.get('pedido');
+  protected readonly invitationToken = this.route.queryParamMap.has('convite') ? this.route.fragment : null;
   private readonly viaCep = inject(ViaCepApi);
   private readonly mode = inject(ActivatedRoute).snapshot.data['mode'];
   private readonly registration = this.router.currentNavigation()?.extras.state;
@@ -61,10 +64,13 @@ export class AuthPage {
             state: String(data.get('state')).trim().toUpperCase(),
           },
         });
-        await this.router.navigate(['/entrar'], { state: { email, registered: true } });
+        await this.router.navigate(['/entrar'], { state: { email, registered: true },
+          queryParams: this.invitationToken ? { convite: 1 } : undefined, fragment: this.invitationToken ?? undefined });
       } else {
         await this.session.login(email, password);
-        await this.router.navigateByUrl('/');
+        if (this.invitationToken) await this.router.navigate(['/convite'], { fragment: this.invitationToken });
+        else if (this.orderId) await this.router.navigate(['/conta'], { queryParams: { pedido: this.orderId } });
+        else await this.router.navigateByUrl('/');
       }
     } catch (error) {
       this.showError(error);

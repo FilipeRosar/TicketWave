@@ -27,9 +27,9 @@
           <h2>Suas organizações</h2>
           @for (organization of organizations(); track organization.id) {
             <button type="button" class="organization" [disabled]="busy()"
-              [attr.aria-pressed]="!creating() && selectedId() === organization.id" (click)="select(organization.id)">
+              [attr.aria-pressed]="!creating() && active()?.organization?.id === organization.id" (click)="select(organization.id)">
               <strong>{{ organization.commercialName || organization.name }}</strong>
-              <span>{{ organization.type === 'PF' ? 'Pessoa física' : 'Pessoa jurídica' }}</span>
+              <span>{{ roleLabels[organization.role] }}</span>
             </button>
           }
           <button type="button" class="secondary" [disabled]="busy()" (click)="startCreating()">Nova organização</button>
@@ -58,63 +58,80 @@
                 <button class="primary" type="submit" [disabled]="busy()">Cadastrar organização</button>
               </form>
             </section>
-          } @else if (selected(); as organization) {
-            <section class="panel" aria-labelledby="steps-title">
-              <div class="panel-title">
-                <h2 id="steps-title">Pendências</h2>
-                <span class="status" [class.approved]="organization.financialStatus === 'APPROVED'">
-                  {{ organization.financialStatus === 'APPROVED' ? 'Habilitação aprovada' : 'Habilitação pendente' }}
-                </span>
-              </div>
-              @if (organization.pending.length) {
-                <ul>
-                  @for (step of organization.pending; track step) { <li>{{ pendingLabels[step] }}</li> }
-                </ul>
-              } @else {
-                <p>Cadastro concluído.</p>
-              }
-              @if (organization.financialStatus === 'PENDING') {
-                <p class="hint">Você pode salvar rascunhos de eventos enquanto aguarda. A publicação paga exige habilitação aprovada.</p>
-              }
-            </section>
-            <section class="panel" aria-labelledby="verification-title">
-              <div class="panel-title">
-                <h2 id="verification-title">Verificação cadastral</h2>
-                <span class="status" [class.approved]="organization.verificationStatus === 'APPROVED'">
-                  {{ verificationLabels[organization.verificationStatus] }}
-                </span>
-              </div>
-              @if (organization.verificationReason; as reason) {
-                <p class="hint">{{ verificationReasons[reason] }}</p>
-              }
-              @if (organization.verificationStatus === 'PENDING' || organization.verificationStatus === 'REJECTED') {
-                <form #verification (submit)="submitVerification($event, verification, organization.id)">
-                  @if (organization.type === 'PJ' && !organization.documentAvailable) {
-                    <label for="verification-document">CNPJ</label>
-                    <input id="verification-document" name="document" maxlength="18" required>
-                  } @else if (organization.type === 'PF' && organization.verificationStatus === 'REJECTED') {
-                    <label for="verification-document">CPF (opcional)</label>
-                    <input id="verification-document" name="document" inputmode="numeric" maxlength="14">
-                  }
-                  <button type="submit" class="primary" [disabled]="busy()">
-                    {{ organization.verificationStatus === 'REJECTED' ? 'Reenviar para análise' : 'Enviar para análise' }}
-                  </button>
-                </form>
-              }
-            </section>
+          } @else if (active(); as context) {
             <section class="panel">
-              <h2>Perfil comercial</h2>
-              <form #commercial (submit)="save($event, commercial, organization.id)">
-                <label for="commercial-name">Nome comercial</label>
-                <input id="commercial-name" name="commercialName" maxlength="150" [value]="organization.commercialName ?? ''">
-                <label for="commercial-email">E-mail de contato</label>
-                <input id="commercial-email" name="contactEmail" type="email" maxlength="255" [value]="organization.contactEmail ?? ''">
-                <label for="commercial-description">Descrição</label>
-                <textarea id="commercial-description" name="description" rows="4"
-                  maxlength="1000" [value]="organization.description ?? ''"></textarea>
-                <button class="primary" type="submit" [disabled]="busy()">Salvar perfil comercial</button>
-              </form>
+              <h2>{{ context.organization.commercialName || context.organization.name }}</h2>
+              <p>Organização ativa · {{ roleLabels[context.organization.role] }}</p>
             </section>
+            @for (organization of context.onboarding ? [context.onboarding] : []; track organization.id) {
+              <section class="panel" aria-labelledby="steps-title">
+                <div class="panel-title">
+                  <h2 id="steps-title">Pendências</h2>
+                  <span class="status" [class.approved]="organization.financialStatus === 'APPROVED'">
+                    {{ organization.financialStatus === 'APPROVED' ? 'Habilitação aprovada' : 'Habilitação pendente' }}
+                  </span>
+                </div>
+                @if (organization.pending.length) {
+                  <ul>
+                    @for (step of organization.pending; track step) { <li>{{ pendingLabels[step] }}</li> }
+                  </ul>
+                } @else {
+                  <p>Cadastro concluído.</p>
+                }
+                @if (organization.verificationStatus === 'APPROVED') {
+                  <button class="secondary" type="button" [disabled]="busy()" (click)="configureReceiving(organization.id)">
+                    Configurar recebimentos no Stripe
+                  </button>
+                }
+                @if (organization.financialStatus === 'PENDING') {
+                  <p class="hint">Você pode salvar rascunhos de eventos enquanto aguarda. A publicação paga exige habilitação aprovada.</p>
+                }
+              </section>
+              <section class="panel" aria-labelledby="verification-title">
+                <div class="panel-title">
+                  <h2 id="verification-title">Verificação cadastral</h2>
+                  <span class="status" [class.approved]="organization.verificationStatus === 'APPROVED'">
+                    {{ verificationLabels[organization.verificationStatus] }}
+                  </span>
+                </div>
+                @if (organization.verificationReason; as reason) {
+                  <p class="hint">{{ verificationReasons[reason] }}</p>
+                }
+                @if (organization.verificationStatus === 'PENDING' || organization.verificationStatus === 'REJECTED') {
+                  <form #verification (submit)="submitVerification($event, verification, organization.id)">
+                    @if (organization.type === 'PJ' && !organization.documentAvailable) {
+                      <label for="verification-document">CNPJ</label>
+                      <input id="verification-document" name="document" maxlength="18" required>
+                    } @else if (organization.type === 'PF' && organization.verificationStatus === 'REJECTED') {
+                      <label for="verification-document">CPF (opcional)</label>
+                      <input id="verification-document" name="document" inputmode="numeric" maxlength="14">
+                    }
+                    <button type="submit" class="primary" [disabled]="busy()">
+                      {{ organization.verificationStatus === 'REJECTED' ? 'Reenviar para análise' : 'Enviar para análise' }}
+                    </button>
+                  </form>
+                }
+              </section>
+              <section class="panel">
+                <h2>Perfil comercial</h2>
+                <form #commercial (submit)="save($event, commercial, organization.id)">
+                  <label for="commercial-name">Nome comercial</label>
+                  <input id="commercial-name" name="commercialName" maxlength="150" [value]="organization.commercialName ?? ''">
+                  <label for="commercial-email">E-mail de contato</label>
+                  <input id="commercial-email" name="contactEmail" type="email" maxlength="255" [value]="organization.contactEmail ?? ''">
+                  <label for="commercial-description">Descrição</label>
+                  <textarea id="commercial-description" name="description" rows="4"
+                    maxlength="1000" [value]="organization.description ?? ''"></textarea>
+                  <button class="primary" type="submit" [disabled]="busy()">Salvar perfil comercial</button>
+                </form>
+              </section>
+            }
+            @if (context.organization.role === 'OWNER' || context.organization.role === 'ADMIN') {
+              @for (id of [context.organization.id]; track id) {
+                <app-organization-team [organizationId]="id" [canManage]="context.organization.role === 'OWNER'"
+                  (accessRejected)="revalidateTeamContext($event)" />
+              }
+            }
           }
         </div>
       </div>

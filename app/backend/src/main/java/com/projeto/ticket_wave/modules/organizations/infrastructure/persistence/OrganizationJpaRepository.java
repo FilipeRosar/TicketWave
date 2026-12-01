@@ -1,5 +1,6 @@
 package com.projeto.ticket_wave.modules.organizations.infrastructure.persistence;
 
+import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationContextResponse;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationStatus;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
 import jakarta.persistence.LockModeType;
@@ -15,6 +16,20 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface OrganizationJpaRepository extends JpaRepository<OrganizationJpaEntity, UUID> {
+    String ACCESSIBLE_CONTEXTS = """
+            SELECT new com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationContextResponse(
+                o.id, o.name, o.type, o.commercialName, m.role)
+            FROM OrganizationJpaEntity o, OrganizationMemberJpaEntity m
+            WHERE m.organizationId = o.id AND m.userId = :userId
+              AND m.status = 'ACTIVE' AND o.status = 'ACTIVE'
+            """;
+
+    @Query(ACCESSIBLE_CONTEXTS + " ORDER BY o.createdDate, o.id")
+    List<OrganizationContextResponse> findAccessibleContexts(UUID userId);
+
+    @Query(ACCESSIBLE_CONTEXTS + " AND o.id = :organizationId")
+    Optional<OrganizationContextResponse> findAccessibleContext(UUID userId, UUID organizationId);
+
     @Query("""
             SELECT o FROM OrganizationJpaEntity o
             WHERE o.status = 'ACTIVE' AND o.verificationStatus = 'IN_REVIEW'
@@ -26,6 +41,9 @@ public interface OrganizationJpaRepository extends JpaRepository<OrganizationJpa
             ORDER BY o.updatedAt, o.id
             """)
     Page<OrganizationJpaEntity> findVerificationQueue(UUID actorId, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<OrganizationJpaEntity> findByStripeAccountId(String stripeAccountId);
 
     boolean existsByIdAndStatus(UUID id, OrganizationStatus status);
 

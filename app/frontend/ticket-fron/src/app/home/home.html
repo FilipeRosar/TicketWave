@@ -196,6 +196,27 @@
           <button class="button button-outline" type="button" (click)="loadDetails(id)">Tentar novamente</button>
         }
       }
+      @if (event.id; as id) {
+        @if (batches(); as available) {
+          @if (available.length) {
+            <form class="ticket-checkout" (submit)="buy($event, batch.value, method.value, units.valueAsNumber)">
+              <label>Lote
+                <select #batch>@for (item of available; track item.id) {
+                  <option [value]="item.id">{{ item.name }} · R$ {{ item.price.toFixed(2).replace('.', ',') }}</option>
+                }</select>
+              </label>
+              <label>Quantidade <input #units type="number" min="1" max="10" value="1" required></label>
+              <label>Pagamento <select #method><option value="PIX">Pix</option><option value="CREDIT_CARD">Cartão</option></select></label>
+              <button type="submit" class="button" [disabled]="checkoutBusy()">Pagar no Stripe</button>
+            </form>
+          } @else {
+            <p>Sem lotes de ingressos à venda.</p>
+          }
+        } @else {
+          <button type="button" class="button" [disabled]="checkoutBusy()" (click)="loadBatches(id)">Ver ingressos</button>
+        }
+        @if (checkoutError()) { <p role="alert">{{ checkoutError() }}</p> }
+      }
       <form method="dialog"><button class="button" autofocus>Fechar</button></form>
     </div>
   }

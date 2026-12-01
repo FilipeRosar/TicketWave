@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, ElementRef, inject, model, OnInit, signal, viewChild } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthApi } from '../api/auth-api';
 import { GoogleSignInSdkLoader } from '../api/google-sign-in-sdk';
 import { AuthSession } from './auth-session';
@@ -15,6 +15,9 @@ export class GoogleSignIn implements OnInit {
   private readonly sdk = inject(GoogleSignInSdkLoader);
   private readonly session = inject(AuthSession);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute).snapshot;
+  private readonly orderId = this.route.queryParamMap.get('pedido');
+  protected readonly invitationToken = this.route.queryParamMap.has('convite') ? this.route.fragment : null;
   private readonly destroy = inject(DestroyRef);
   private readonly button = viewChild.required<ElementRef<HTMLDivElement>>('googleButton');
   private credential?: string;
@@ -69,7 +72,10 @@ export class GoogleSignIn implements OnInit {
     this.error.set('');
     try {
       await this.session.loginWithGoogle(credential, password);
-      if (!this.destroy.destroyed) await this.router.navigateByUrl('/');
+      if (this.destroy.destroyed) return;
+      if (this.invitationToken) await this.router.navigate(['/convite'], { fragment: this.invitationToken });
+        else if (this.orderId) await this.router.navigate(['/conta'], { queryParams: { pedido: this.orderId } });
+      else await this.router.navigateByUrl('/');
     } catch (error) {
       if (this.destroy.destroyed) return;
       const response = error instanceof HttpErrorResponse ? error : undefined;

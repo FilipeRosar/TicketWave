@@ -1,3 +1,5 @@
+import type { OrganizationRole } from './organization-member';
+
 export type OrganizationType = 'PF' | 'PJ';
 export type VerificationStatus = 'PENDING' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED';
 export type VerificationReason = 'INVALID_DOCUMENT' | 'DATA_MISMATCH' | 'INSUFFICIENT_EVIDENCE';
@@ -32,4 +34,17 @@ export interface OrganizationOnboarding extends CommercialProfile {
   verificationStatus: VerificationStatus;
   verificationReason: VerificationReason | null;
   documentAvailable: boolean;
+}
+
+export interface OrganizationContext {
+  id: string;
+  name: string;
+  type: OrganizationType;
+  commercialName: string | null;
+  role: OrganizationRole;
+}
+
+export interface ActiveOrganizationContext {
+  organization: OrganizationContext;
+  onboarding: OrganizationOnboarding | null;
 }

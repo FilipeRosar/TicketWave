@@ -10,7 +10,8 @@
   <section class="form-side" aria-labelledby="auth-title">
     <header class="form-nav">
       <a routerLink="/" class="back-link">Voltar à home</a>
-      <a class="alternate" [routerLink]="registering ? '/entrar' : '/cadastro'">
+      <a class="alternate" [routerLink]="registering ? '/entrar' : '/cadastro'"
+        [queryParams]="invitationToken ? { convite: 1 } : {}" [fragment]="invitationToken ?? undefined">
         {{ registering ? 'Já tenho conta' : 'Criar conta' }}
       </a>
     </header>

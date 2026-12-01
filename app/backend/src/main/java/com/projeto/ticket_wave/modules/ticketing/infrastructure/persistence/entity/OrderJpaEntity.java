@@ -8,6 +8,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 @Entity(name = "Order")
 @Table(name = "orders")
@@ -29,4 +30,7 @@ public class OrderJpaEntity extends JpaBaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private PaymentMethod paymentMethod;
+    private UUID checkoutRequestId;
+    private String stripeSessionId;
+    private String stripeDestination;
 }

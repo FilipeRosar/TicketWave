@@ -1,21 +1,28 @@
+import { OrganizationTeam } from './organization-team';
+import { redirectToStripe } from '../api/stripe-redirect';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, inject, OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AuthSession } from '../auth/auth-session';
-import type { OnboardingPending, OrganizationOnboarding, OrganizationType, VerificationReason, VerificationStatus } from '../interfaces/organization';
+import type { ActiveOrganizationContext, OnboardingPending, OrganizationContext, OrganizationType, VerificationReason, VerificationStatus } from '../interfaces/organization';
 import { ThemeToggle } from '../theme/theme-toggle';
 
 @Component({
   selector: 'app-organizer-page',
-  imports: [RouterLink, ThemeToggle],
+  imports: [RouterLink, ThemeToggle, OrganizationTeam],
   templateUrl: './organizer-page.html',
   styleUrl: './organizer-page.css',
 })
 export class OrganizerPage implements OnInit {
   protected readonly session = inject(AuthSession);
-  protected readonly organizations = signal<OrganizationOnboarding[]>([]);
-  protected readonly selectedId = signal<string | null>(null);
-  protected readonly selected = computed(() => this.organizations().find(organization => organization.id === this.selectedId()));
+  protected readonly organizations = signal<OrganizationContext[]>([]);
+  protected readonly active = signal<ActiveOrganizationContext | null>(null);
+  protected readonly roleLabels = {
+    OWNER: 'Proprietário',
+    ADMIN: 'Administrador',
+    FINANCEIRO: 'Financeiro',
+    OPERADOR: 'Operador',
+  };
   protected readonly type = signal<OrganizationType>('PF');
   protected readonly creating = signal(false);
   protected readonly loaded = signal(false);
@@ -44,14 +51,14 @@ export class OrganizerPage implements OnInit {
     if (this.session.user()) void this.load();
   }
 
-  protected async load(selectedId = this.selectedId()): Promise<void> {
+  protected async load(selectedId = this.active()?.organization.id): Promise<void> {
     this.error.set('');
     this.loaded.set(false);
     try {
       const organizations = await this.session.listOrganizations();
       this.organizations.set(organizations);
-      this.selectedId.set(organizations.find(organization => organization.id === selectedId)?.id
-        ?? organizations[0]?.id ?? null);
+      const id = organizations.find(organization => organization.id === selectedId)?.id ?? organizations[0]?.id;
+      this.active.set(id ? await this.session.getOrganizationContext(id) : null);
       this.creating.set(!organizations.length);
       this.loaded.set(true);
     } catch (error) {
@@ -59,11 +66,21 @@ export class OrganizerPage implements OnInit {
     }
   }
 
-  protected select(id: string): void {
-    this.selectedId.set(id);
+  protected async select(id: string): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
     this.creating.set(false);
     this.error.set('');
     this.message.set('');
+    try {
+      const context = await this.session.getOrganizationContext(id);
+      this.active.set(context);
+      this.organizations.update(items => items.map(item => item.id === id ? context.organization : item));
+    } catch (error) {
+      await this.handleContextError(error);
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected startCreating(): void {
@@ -85,9 +102,8 @@ export class OrganizerPage implements OnInit {
       const organization = await this.session.createOrganization({
         name: String(data.get('name') ?? '').trim(), type: this.type(), document: document || undefined,
       });
-      this.selectedId.set(organization.id);
       await this.load(organization.id);
-      this.message.set('Organização cadastrada.');
+      if (this.loaded()) this.message.set('Organização cadastrada.');
     } catch (error) {
       this.showError(error);
     } finally {
@@ -108,10 +124,15 @@ export class OrganizerPage implements OnInit {
         contactEmail: this.field(data, 'contactEmail'),
         description: this.field(data, 'description'),
       });
-      this.organizations.update(items => items.map(item => item.id === id ? updated : item));
+      this.active.update(context => context?.organization.id === id ? {
+        organization: { ...context.organization, commercialName: updated.commercialName },
+        onboarding: updated,
+      } : context);
+      this.organizations.update(items => items.map(item => item.id === id
+        ? { ...item, commercialName: updated.commercialName } : item));
       this.message.set('Perfil comercial salvo.');
     } catch (error) {
-      this.showError(error);
+      await this.handleContextError(error);
     } finally {
       this.busy.set(false);
     }
@@ -125,18 +146,48 @@ export class OrganizerPage implements OnInit {
     this.message.set('');
     try {
       const result = await this.session.submitOrganizationVerification(id, this.field(new FormData(form), 'document') ?? undefined);
-      this.organizations.update(items => items.map(item => item.id === id ? {
-        ...item,
-        verificationStatus: result.status,
-        verificationReason: result.reason,
-        documentAvailable: result.documentAvailable,
-      } : item));
+      this.active.update(context => context?.organization.id === id && context.onboarding ? {
+        ...context,
+        onboarding: {
+          ...context.onboarding,
+          verificationStatus: result.status,
+          verificationReason: result.reason,
+          documentAvailable: result.documentAvailable,
+        },
+      } : context);
       this.message.set('Verificação enviada para análise.');
     } catch (error) {
-      this.showError(error);
+      await this.handleContextError(error);
     } finally {
       this.busy.set(false);
     }
+  }
+
+  protected async configureReceiving(id: string): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const onboarding = await this.session.startReceivingOnboarding(id);
+      redirectToStripe(onboarding.url, 'connect.stripe.com');
+    } catch (error) {
+      await this.handleContextError(error);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async revalidateTeamContext(error: HttpErrorResponse): Promise<void> {
+    if (!this.busy()) await this.handleContextError(error);
+  }
+
+  private async handleContextError(error: unknown): Promise<void> {
+    if (error instanceof HttpErrorResponse && error.status === 403) {
+      const previousId = this.active()?.organization.id;
+      this.active.set(null);
+      await this.load(previousId);
+    }
+    this.showError(error);
   }
 
   private field(data: FormData, name: string): string | null {

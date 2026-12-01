@@ -5,5 +5,5 @@ import com.projeto.ticket_wave.modules.organizations.domain.OrganizationStatus;
 
 import java.util.UUID;
 
-public record OrganizationMemberResponse(UUID userId, OrganizationMemberRole role, OrganizationStatus status) {
+public record OrganizationMemberResponse(UUID userId, String name, OrganizationMemberRole role, OrganizationStatus status) {
 }

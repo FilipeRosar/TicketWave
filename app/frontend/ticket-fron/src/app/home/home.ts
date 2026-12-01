@@ -1,3 +1,6 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { redirectToStripe } from '../api/stripe-redirect';
+import type { CheckoutBatch, CheckoutRequest } from '../interfaces/checkout';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ThemeToggle } from '../theme/theme-toggle';
@@ -83,6 +86,48 @@ export class Home {
   };
   protected readonly classificationNames = { PROFESSIONAL: 'Profissional', SOCIAL: 'Social' };
   private readonly events = computed(() => this.session.user() ? this.publishedEvents() : previewEvents);
+  protected readonly batches = signal<CheckoutBatch[] | null>(null);
+  protected readonly checkoutBusy = signal(false);
+  protected readonly checkoutError = signal('');
+  private checkoutRequest?: CheckoutRequest;
+
+  protected async loadBatches(id: string): Promise<void> {
+    this.checkoutBusy.set(true);
+    this.checkoutError.set('');
+    try {
+      this.batches.set(await this.session.checkoutBatches(id));
+    } catch (error) {
+      this.showCheckoutError(error);
+    } finally {
+      this.checkoutBusy.set(false);
+    }
+  }
+
+  protected async buy(event: SubmitEvent, batchId: string, method: string, quantity: number): Promise<void> {
+    event.preventDefault();
+    if (this.checkoutBusy() || !batchId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10) return;
+    const paymentMethod = method === 'PIX' ? 'PIX' : 'CREDIT_CARD';
+    if (this.checkoutRequest?.batchId !== batchId || this.checkoutRequest?.paymentMethod !== paymentMethod
+        || this.checkoutRequest?.quantity !== quantity) {
+      this.checkoutRequest = { requestId: crypto.randomUUID(), batchId, paymentMethod, quantity };
+    }
+    this.checkoutBusy.set(true);
+    this.checkoutError.set('');
+    try {
+      const checkout = await this.session.startCheckout(this.checkoutRequest);
+      redirectToStripe(checkout.url, 'checkout.stripe.com');
+    } catch (error) {
+      this.showCheckoutError(error);
+    } finally {
+      this.checkoutBusy.set(false);
+    }
+  }
+
+  private showCheckoutError(error: unknown): void {
+    const message = error instanceof HttpErrorResponse ? error.error?.message : undefined;
+    this.checkoutError.set(typeof message === 'string' ? message : 'Não foi possível abrir o checkout.');
+  }
+
   protected readonly categories = computed(() => ['Todos', ...new Set(this.events().map(event => event.category))]);
   protected readonly category = signal('Todos');
   protected readonly cities = computed(() => [...new Set(this.events().map(event => event.location))]);
@@ -140,6 +185,8 @@ export class Home {
   }
 
   protected showEvent(event: CatalogEvent, dialog: HTMLDialogElement): void {
+    this.batches.set(null);
+    this.checkoutError.set('');
     this.selectedEvent.set(event);
     this.selectedDetails.set(null);
     this.detailError.set(false);

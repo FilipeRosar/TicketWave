@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.organizations.adapters.rest;
 
 import com.projeto.ticket_wave.modules.organizations.application.dto.CreateOrganizationRequest;
+import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationContextResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationOnboardingResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.UpdateCommercialProfileRequest;
@@ -28,6 +29,16 @@ import java.util.UUID;
 public class OrganizationController {
     private final OrganizationRegistrationService registration;
     private final OrganizationOnboardingService onboarding;
+
+    @GetMapping
+    public ResponseEntity<List<OrganizationContextResponse>> contexts() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(onboarding.contexts());
+    }
+
+    @GetMapping("/{id}/context")
+    public ResponseEntity<OrganizationContextResponse.Active> context(@PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(onboarding.context(id));
+    }
 
     @GetMapping("/onboarding")
     public ResponseEntity<List<OrganizationOnboardingResponse>> onboarding() {

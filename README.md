@@ -70,13 +70,31 @@ Inclua `organizationId` ao criar um evento pela organização. A conta propriet�
 | Editar evento publicado, publicar, cancelar, excluir rascunho e gerenciar imagens | `OWNER`, `ADMIN` |
 | Consultar relatórios de eventos | `OWNER`, `ADMIN`, `FINANCEIRO` |
 
-Use `GET /v1/api/organizations/{id}/members` para listar os vínculos, `PUT /v1/api/organizations/{id}/members/{userId}` com `role` para atribuir o papel e `DELETE` no mesmo caminho para desativar o vínculo. A organização deve manter pelo menos um proprietário ativo. O papel global da conta e os vínculos em outras organizações são independentes.
+Use `GET /v1/api/organizations/{id}/members` para listar os vínculos, `PUT /v1/api/organizations/{id}/members/{userId}` com `role` para alterar o papel de um vínculo ativo e `DELETE` no mesmo caminho para desativar o vínculo. A organização deve manter pelo menos um proprietário ativo. O papel global da conta e os vínculos em outras organizações são independentes.
+
+### Convites para colaboradores
+
+Na Central do organizador, a seção **Colaboradores** permite gerar um link pessoal para um e-mail e papel. Compartilhe-o com a pessoa convidada. O link expira em 48 horas, exige login com o e-mail correspondente e pode ser aceito uma vez. Um novo convite para o mesmo e-mail substitui o anterior.
+
+As rotas de convite são `POST /v1/api/organizations/{id}/invitations` e `POST /v1/api/organizations/invitations/accept`. Para vínculos ativos, o proprietário pode atualizar o papel ou revogar o acesso pela Central. O último `OWNER` continua protegido.
 
 ### Verificação cadastral
 
 A Central do organizador exibe a situação e as pendências. O `OWNER` pode enviar uma verificação pendente ou rejeitada em `POST /v1/api/organizations/{id}/verification/submit`. Um administrador da plataforma independente da organização acessa a fila em `GET /v1/api/organizations/verification/queue` e decide em `PATCH /v1/api/organizations/{id}/verification/review`. Uma rejeição exige um código de motivo.
 
 Cada transição registra estado anterior, novo estado, autor e horário. O documento cifrado é descartado após a decisão. Um novo envio de PJ após rejeição exige CNPJ. A análise é manual enquanto não houver um provedor definido, e a aprovação cadastral é independente da habilitação financeira.
+
+### Pagamentos e recebimentos no Stripe sandbox
+
+Configure `STRIPE_SECRET_KEY` com uma chave de teste e os segredos de assinatura dos dois endpoints em `STRIPE_CHECKOUT_WEBHOOK_SECRET` e `STRIPE_CONNECT_WEBHOOK_SECRET`. Use `FRONTEND_URL` com a origem da aplicação. A integração aceita apenas o ambiente de teste.
+
+- Direcione os eventos da conta da plataforma `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` e `checkout.session.expired` para `POST /v1/api/stripe/webhooks/checkout`.
+- Direcione o evento `account.updated` das contas conectadas para `POST /v1/api/stripe/webhooks/connect`. A API consulta o estado atual da conta antes de habilitar recebimentos.
+- Após aprovação cadastral, o proprietário inicia o onboarding hospedado pela **Central do organizador**. A aplicação guarda o identificador Stripe e o estado de recebimento. Os dados bancários são preenchidos no Stripe.
+- Crie lotes em `POST /v1/api/event/{id}/batches` com `name`, `price`, `quantity`, `salesStart` e `salesEnd` em ISO 8601. O detalhe de um evento publicado permite selecionar o lote e pagar por Pix ou cartão.
+- O checkout calcula o preço pelo lote. Reenvie o mesmo `requestId` com os mesmos dados ao repetir uma tentativa. O webhook confirma o valor em BRL e emite os ingressos na mesma transação que atualiza o pedido. A expiração ou falha confirmada pelo Stripe libera a reserva. Após o retorno, consulte o estado em **Minha conta**.
+
+O Pix e as transferências para a conta conectada dependem da disponibilidade na configuração do sandbox. Uma falha ambígua na criação da sessão mantém a reserva até confirmação do Stripe. Se a sessão nunca tiver sido criada e o prazo de retentativa encerrar, será necessária reconciliação operacional.
 
 ### Gestão de eventos
 

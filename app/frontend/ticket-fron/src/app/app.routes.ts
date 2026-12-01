@@ -1,3 +1,4 @@
+import { InvitationPage } from './organizer/invitation-page';
 import { Routes } from '@angular/router';
 import { AccountPage } from './account/account-page';
 import { AuthPage } from './auth/auth-page';
@@ -11,6 +12,7 @@ export const routes: Routes = [
   { path: 'cadastro', component: AuthPage, data: { mode: 'register' }, title: 'Criar conta | TicketWave' },
   { path: 'esqueci-minha-senha', component: PasswordResetPage, title: 'Recuperar senha | TicketWave' },
   { path: 'redefinir-senha', component: PasswordResetPage, data: { mode: 'reset' }, title: 'Redefinir senha | TicketWave' },
+  { path: 'convite', component: InvitationPage, title: 'Convite | TicketWave' },
   { path: 'organizador', component: OrganizerPage, title: 'Central do organizador | TicketWave' },
   { path: 'conta', component: AccountPage, title: 'Minha conta | TicketWave' },
   { path: '**', redirectTo: '' },

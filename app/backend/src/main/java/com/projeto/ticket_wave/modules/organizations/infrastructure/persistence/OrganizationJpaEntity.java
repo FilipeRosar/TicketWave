@@ -59,6 +59,18 @@ public class OrganizationJpaEntity extends JpaBaseEntity {
 
     private UUID verificationRequestedBy;
 
+    @Column(name = "stripe_account_id")
+    private String stripeAccountId;
+
+    public void linkStripeAccount(String accountId) {
+        stripeAccountId = accountId;
+        financialStatus = OrganizationFinancialStatus.PENDING;
+    }
+
+    public void updateReceivingStatus(boolean enabled) {
+        financialStatus = enabled ? OrganizationFinancialStatus.APPROVED : OrganizationFinancialStatus.PENDING;
+    }
+
     public void submitVerification(UUID actorId, byte[] replacementDocument) {
         verificationStatus = VerificationStatus.IN_REVIEW;
         verificationReason = null;

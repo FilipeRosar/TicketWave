@@ -1,5 +1,8 @@
+import type { OrganizationRole } from '../interfaces/organization-member';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { StripeApi } from '../api/stripe-api';
+import type { CheckoutRequest } from '../interfaces/checkout';
 import { AuthApi } from '../api/auth-api';
 import { OrganizationApi } from '../api/organization-api';
 import type { CommercialProfile, CreateOrganization } from '../interfaces/organization';
@@ -10,6 +13,7 @@ import type { Profile, Registration, Tokens } from '../interfaces/auth';
 @Injectable({ providedIn: 'root' })
 export class AuthSession {
   private readonly api = inject(AuthApi);
+  private readonly stripe = inject(StripeApi);
   private readonly events = inject(EventsApi);
   private readonly organizations = inject(OrganizationApi);
   private readonly profiles = inject(ParticipantProfileApi);
@@ -45,8 +49,48 @@ export class AuthSession {
     this.setTokens(tokens);
   }
 
+  checkoutBatches(id: string) {
+    return this.stripe.batches(this.accessToken(), id);
+  }
+
+  startCheckout(request: CheckoutRequest) {
+    return this.stripe.checkout(this.accessToken(), request);
+  }
+
+  getCheckoutOrder(id: string) {
+    return this.stripe.order(this.accessToken(), id);
+  }
+
+  startReceivingOnboarding(id: string) {
+    return this.stripe.onboarding(this.accessToken(), id);
+  }
+
+  inviteToOrganization(id: string, email: string, role: OrganizationRole) {
+    return this.organizations.invite(this.accessToken(), id, email, role);
+  }
+
+  acceptOrganizationInvitation(token: string) {
+    return this.organizations.acceptInvitation(this.accessToken(), token);
+  }
+
+  listOrganizationMembers(id: string) {
+    return this.organizations.members(this.accessToken(), id);
+  }
+
+  changeOrganizationRole(id: string, userId: string, role: OrganizationRole) {
+    return this.organizations.changeRole(this.accessToken(), id, userId, role);
+  }
+
+  revokeOrganizationMember(id: string, userId: string) {
+    return this.organizations.revokeMember(this.accessToken(), id, userId);
+  }
+
   listOrganizations() {
     return this.organizations.list(this.accessToken());
+  }
+
+  getOrganizationContext(id: string) {
+    return this.organizations.context(this.accessToken(), id);
   }
 
   createOrganization(request: CreateOrganization) {
