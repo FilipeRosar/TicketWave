@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.payments;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationAuditService;
 import com.projeto.ticket_wave.modules.organizations.domain.*;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.persistence.OrganizationJpaRepository;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.security.OrganizationAccess;
@@ -20,6 +21,7 @@ public class ConnectService {
     private final OrganizationAccess access;
     private final CurrentUser currentUser;
     private final StripeGateway stripe;
+    private final OrganizationAuditService audit;
 
     @Transactional
     @PreAuthorize("@organizationAccess.allowed(#organizationId, 'EDIT_COMMERCIAL_PROFILE')")
@@ -31,16 +33,22 @@ public class ConnectService {
             throw new ConflictException("Conclua a verificação cadastral antes de configurar recebimentos.");
         }
         if (organization.getStripeAccountId() == null) {
+            var before = organization.getFinancialStatus();
             organization.linkStripeAccount(stripe.createAccount(organizationId));
+            audit.recordChange(organizationId, OrganizationAuditAction.RECEIVING_ACCOUNT_LINKED, organizationId,
+                    before, organization.getFinancialStatus());
         }
         return stripe.onboarding(organization.getStripeAccountId());
     }
 
     @Transactional
     public void refresh(String accountId) {
-        organizations.findByStripeAccountId(accountId).ifPresent(organization ->
-                organization.updateReceivingStatus(organization.getStatus() == OrganizationStatus.ACTIVE
-                        && organization.getVerificationStatus() == VerificationStatus.APPROVED
-                        && stripe.receivingEnabled(accountId)));
+        organizations.findByStripeAccountId(accountId).ifPresent(organization -> {
+            var before = organization.getFinancialStatus();
+            organization.updateReceivingStatus(organization.getStatus() == OrganizationStatus.ACTIVE
+                    && organization.getVerificationStatus() == VerificationStatus.APPROVED
+                    && stripe.receivingEnabled(accountId));
+            audit.recordStripeStatus(organization.getId(), before, organization.getFinancialStatus());
+        });
     }
 }

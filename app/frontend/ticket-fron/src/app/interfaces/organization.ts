@@ -34,6 +34,8 @@ export interface OrganizationOnboarding extends CommercialProfile {
   verificationStatus: VerificationStatus;
   verificationReason: VerificationReason | null;
   documentAvailable: boolean;
+  publicSlug: string | null;
+  logoUrl: string | null;
 }
 
 export interface OrganizationContext {
@@ -47,4 +49,29 @@ export interface OrganizationContext {
 export interface ActiveOrganizationContext {
   organization: OrganizationContext;
   onboarding: OrganizationOnboarding | null;
+}
+
+export interface PublicOrganizationSettings {
+  slug: string | null;
+  logoUrl: string | null;
+}
+
+export interface PublicOrganizationEvent {
+  slug: string;
+  title: string;
+  shortDescription: string;
+  startDate: string;
+}
+
+export interface PublicOrganization {
+  commercialName: string;
+  description: string | null;
+  logoUrl: string | null;
+  slug: string;
+  events: {
+    content: PublicOrganizationEvent[];
+    pageNumber: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
 }

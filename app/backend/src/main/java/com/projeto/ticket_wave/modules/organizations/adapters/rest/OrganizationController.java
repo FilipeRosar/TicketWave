@@ -5,6 +5,7 @@ import com.projeto.ticket_wave.modules.organizations.application.dto.Organizatio
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationOnboardingResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.UpdateCommercialProfileRequest;
+import com.projeto.ticket_wave.modules.organizations.application.dto.UpdatePublicOrganizationRequest;
 import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationOnboardingService;
 import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationRegistrationService;
 import jakarta.validation.Valid;
@@ -49,6 +50,12 @@ public class OrganizationController {
     public ResponseEntity<OrganizationOnboardingResponse> updateCommercialProfile(
             @PathVariable UUID id, @Valid @RequestBody UpdateCommercialProfileRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(onboarding.updateCommercialProfile(id, request));
+    }
+
+    @PutMapping("/{id}/public-profile")
+    public ResponseEntity<OrganizationOnboardingResponse> updatePublicProfile(
+            @PathVariable UUID id, @Valid @RequestBody UpdatePublicOrganizationRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(onboarding.updatePublicProfile(id, request));
     }
 
     @PostMapping

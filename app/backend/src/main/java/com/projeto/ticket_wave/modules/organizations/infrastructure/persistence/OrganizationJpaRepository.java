@@ -24,6 +24,9 @@ public interface OrganizationJpaRepository extends JpaRepository<OrganizationJpa
               AND m.status = 'ACTIVE' AND o.status = 'ACTIVE'
             """;
 
+    Optional<OrganizationJpaEntity> findByPublicSlugAndStatusAndCommercialNameIsNotNull(
+            String publicSlug, OrganizationStatus status);
+
     @Query(ACCESSIBLE_CONTEXTS + " ORDER BY o.createdDate, o.id")
     List<OrganizationContextResponse> findAccessibleContexts(UUID userId);
 

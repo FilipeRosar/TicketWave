@@ -1,0 +1,51 @@
+<header class="site-header">
+  <nav class="shell" aria-label="Navegação">
+    <a routerLink="/">← Explorar eventos na TicketWave</a>
+  </nav>
+</header>
+
+<main class="shell">
+  @let current = state();
+  @switch (current.status) {
+    @case ('loading') { <p role="status">Carregando página…</p> }
+    @case ('missing') { <h1>Página do organizador não encontrada</h1> }
+    @case ('error') { <p role="alert">Não foi possível carregar a página. Tente recarregar.</p> }
+    @case ('ready') {
+      @let profile = current.profile;
+      <section class="hero" aria-labelledby="organization-title">
+        @if (profile.logoUrl) {
+          <img class="logo" [src]="profile.logoUrl" alt="" referrerpolicy="no-referrer" width="88" height="88">
+        }
+        <div>
+          <h1 id="organization-title">{{ profile.commercialName }}</h1>
+          @if (profile.description) { <p>{{ profile.description }}</p> }
+        </div>
+      </section>
+
+      <section aria-labelledby="events-title">
+        <h2 id="events-title">Eventos publicados</h2>
+        <ul class="events">
+          @for (event of profile.events.content; track event.slug) {
+            <li>
+              <time [attr.datetime]="event.startDate">{{ event.startDate | date:'dd/MM/yyyy · HH:mm' }}</time>
+              <h3>{{ event.title }}</h3>
+              <p>{{ event.shortDescription }}</p>
+            </li>
+          } @empty {
+            <li>Nenhum evento nesta página.</li>
+          }
+        </ul>
+        @if (profile.events.hasPrevious || profile.events.hasNext) {
+          <nav class="pagination" aria-label="Páginas de eventos">
+            @if (profile.events.hasPrevious) {
+              <a [routerLink]="[]" [queryParams]="{ pagina: profile.events.pageNumber - 1 }">← Anterior</a>
+            }
+            @if (profile.events.hasNext) {
+              <a [routerLink]="[]" [queryParams]="{ pagina: profile.events.pageNumber + 1 }">Próxima →</a>
+            }
+          </nav>
+        }
+      </section>
+    }
+  }
+</main>

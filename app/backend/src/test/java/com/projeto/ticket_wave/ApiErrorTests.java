@@ -1026,6 +1026,145 @@ class ApiErrorTests {
     }
 
     @Test
+    void publicOrganizationProfileExposesOnlyPublicFieldsAndPublishedEvents() throws Exception {
+        String ownerEmail = "public-organization-owner@example.test";
+        String outsiderEmail = "public-organization-other@example.test";
+        String owner = bearerFor(ownerEmail, "11999998481", Role.ROLE_CUSTOMER);
+        String outsider = bearerFor(outsiderEmail, "11999998482", Role.ROLE_CUSTOMER);
+        UUID organization = organizationFor(users.findByEmail(ownerEmail).orElseThrow().getId(), "Nome cadastral privado");
+        UUID other = organizationFor(users.findByEmail(outsiderEmail).orElseThrow().getId(), "Outra organização");
+        String base = "/v1/api/organizations/";
+        String settings = base + organization + "/public-profile";
+        String profile = "/v1/api/public/organizations/agenda-litoral";
+        String branding = """
+                {"commercialName":"Agenda Litoral","contactEmail":"privado@example.test","description":"Encontros no litoral"}
+                """;
+        String publication = """
+                {"slug":"agenda-litoral","logoUrl":"https://assets.example.test/logo.png"}
+                """;
+
+        expectError(mvc.perform(get(profile)), 404, profile);
+        expectError(mvc.perform(put(settings).header(HttpHeaders.AUTHORIZATION, outsider)
+                .contentType(MediaType.APPLICATION_JSON).content(publication)), 403, settings);
+        for (var id : List.of(organization, other)) {
+            mvc.perform(put(base + id + "/commercial-profile")
+                    .header(HttpHeaders.AUTHORIZATION, id.equals(organization) ? owner : outsider)
+                    .contentType(MediaType.APPLICATION_JSON).content(branding)).andExpect(status().isOk());
+        }
+        expectError(mvc.perform(put(settings).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"slug":"Agenda Litoral","logoUrl":"https://assets.example.test/logo.png"}
+                        """)), 400, settings);
+        expectError(mvc.perform(put(settings).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"slug":"agenda-litoral","logoUrl":"http://assets.example.test/logo.png"}
+                        """)), 400, settings);
+        mvc.perform(put(settings).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content(publication))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.publicSlug").value("agenda-litoral"));
+        String otherSettings = base + other + "/public-profile";
+        expectError(mvc.perform(put(otherSettings).header(HttpHeaders.AUTHORIZATION, outsider)
+                .contentType(MediaType.APPLICATION_JSON).content(publication)), 409, otherSettings);
+
+        String published = createPublicProfileEvent(organization, owner, "Encontro publicado");
+        createPublicProfileEvent(organization, owner, "Encontro em rascunho");
+        String cancelled = createPublicProfileEvent(organization, owner, "Encontro cancelado");
+        String otherPublished = createPublicProfileEvent(other, outsider, "Encontro da outra organização");
+        for (var id : List.of(published, cancelled, otherPublished)) {
+            mvc.perform(patch("/v1/api/event/" + id + "/publish")
+                    .header(HttpHeaders.AUTHORIZATION, id.equals(otherPublished) ? outsider : owner))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(patch("/v1/api/event/" + cancelled + "/cancel").header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk());
+
+        String result = mvc.perform(get(profile)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.commercialName").value("Agenda Litoral"))
+                .andExpect(jsonPath("$.description").value("Encontros no litoral"))
+                .andExpect(jsonPath("$.logoUrl").value("https://assets.example.test/logo.png"))
+                .andExpect(jsonPath("$.slug").value("agenda-litoral"))
+                .andExpect(jsonPath("$.events.content.length()").value(1))
+                .andExpect(jsonPath("$.events.content[0].title").value("Encontro publicado"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat((Iterable<String>) json.readTree(result)::fieldNames)
+                .containsExactlyInAnyOrder("commercialName", "description", "logoUrl", "slug", "events");
+        assertThat((Iterable<String>) json.readTree(result).at("/events/content/0")::fieldNames)
+                .containsExactlyInAnyOrder("slug", "title", "shortDescription", "startDate");
+        assertThat(result).doesNotContain("Nome cadastral privado", "privado@example.test");
+
+        mvc.perform(put(settings).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk());
+        expectError(mvc.perform(get(profile)), 404, profile);
+    }
+
+    private String createPublicProfileEvent(UUID organization, String token, String title) throws Exception {
+        ObjectNode event = json.readValue(eventWithReferences("""
+                {"shortDescription":"Resumo","description":"Descrição",
+                 "startDate":"2099-01-01T10:00:00","endDate":"2099-01-01T11:00:00",
+                 "capacity":20,"ticketPrice":0,"eventType":"PRESENTIAL",
+                 "categoryId":"00000000-0000-0000-0000-000000000001",
+                 "venueId":"00000000-0000-0000-0000-000000000002"}
+                """, "-public-" + UUID.randomUUID()), ObjectNode.class)
+                .put("organizationId", organization.toString()).put("title", title);
+        String response = mvc.perform(post("/v1/api/event").header(HttpHeaders.AUTHORIZATION, token)
+                .contentType(MediaType.APPLICATION_JSON).content(event.toString()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return json.readTree(response).get("id").asText();
+    }
+
+    @Test
+    void organizationAuditIsScopedAndAppendOnly() throws Exception {
+        String ownerEmail = "audit-owner@example.test";
+        String memberEmail = "audit-member@example.test";
+        String owner = bearerFor(ownerEmail, "11999998491", Role.ROLE_CUSTOMER);
+        String member = bearerFor(memberEmail, "11999998492", Role.ROLE_ADMIN);
+        UUID ownerId = users.findByEmail(ownerEmail).orElseThrow().getId();
+        UUID memberId = users.findByEmail(memberEmail).orElseThrow().getId();
+        UUID organization = organizationFor(ownerId, "Organização auditada");
+        UUID other = organizationFor(memberId, "Outra organização auditada");
+        var membership = organizationMembers.saveAndFlush(
+                new OrganizationMemberJpaEntity(organization, memberId, OrganizationMemberRole.OPERADOR));
+        String base = "/v1/api/organizations/" + organization;
+        String audit = base + "/audit";
+        String otherAudit = "/v1/api/organizations/" + other + "/audit";
+
+        expectError(mvc.perform(get(audit)), 401, audit);
+        expectError(mvc.perform(get(otherAudit).header(HttpHeaders.AUTHORIZATION, owner)), 403, otherAudit);
+        mvc.perform(put(base + "/members/" + memberId).header(HttpHeaders.AUTHORIZATION, owner)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"role":"ADMIN"}
+                        """)).andExpect(status().isOk());
+        expectError(mvc.perform(get(audit).header(HttpHeaders.AUTHORIZATION, member)), 403, audit);
+        mvc.perform(get(otherAudit).header(HttpHeaders.AUTHORIZATION, member))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(0));
+
+        String result = mvc.perform(get(audit).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].organizationId").value(organization.toString()))
+                .andExpect(jsonPath("$.content[0].actorId").value(ownerId.toString()))
+                .andExpect(jsonPath("$.content[0].actorType").value("USER"))
+                .andExpect(jsonPath("$.content[0].resourceId").value(membership.getId().toString()))
+                .andExpect(jsonPath("$.content[0].action").value("MEMBER_ROLE_CHANGED"))
+                .andExpect(jsonPath("$.content[0].occurredAt").isString())
+                .andExpect(jsonPath("$.content[0].result").value("SUCCESS"))
+                .andExpect(jsonPath("$.content[0].previousValue").value("OPERADOR"))
+                .andExpect(jsonPath("$.content[0].newValue").value("ADMIN"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(result).doesNotContain(ownerEmail, memberEmail);
+        expectError(mvc.perform(get(audit).header(HttpHeaders.AUTHORIZATION, owner).param("page", "-1")), 400, audit);
+        UUID entry = UUID.fromString(json.readTree(result).at("/content/0/id").asText());
+        for (String sql : List.of("UPDATE organization_audit_log SET action = 'EVENT_DELETED' WHERE id = :id",
+                "DELETE FROM organization_audit_log WHERE id = :id")) {
+            assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
+                    entityManager.createNativeQuery(sql).setParameter("id", entry).executeUpdate()))
+                    .hasMessageContaining("Organization audit records are append-only");
+        }
+        mvc.perform(get(audit).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].action").value("MEMBER_ROLE_CHANGED"));
+    }
+
+    @Test
     void switchesOrganizationContextWithSameTokenAndRejectsRevokedMembership() throws Exception {
         String ownerEmail = "context-owner@example.test";
         String colleagueEmail = "context-colleague@example.test";
@@ -1240,6 +1379,11 @@ class ApiErrorTests {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asText();
         expectError(mvc.perform(patch(event + "/publish").header(HttpHeaders.AUTHORIZATION, owner)), 409, event + "/publish");
 
+        String auditPath = "/v1/api/organizations/" + organization + "/audit";
+        mvc.perform(get(auditPath).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[?(@.action == 'EVENT_PUBLISHED')]").isEmpty());
+
         String connect = "/v1/api/stripe/webhooks/connect";
         String accountEvent = """
                 {"type":"account.updated","livemode":false,"account":"%s","data":{"object":{"id":"%s"}}}
@@ -1248,6 +1392,15 @@ class ApiErrorTests {
         when(stripe.receivingEnabled(account)).thenReturn(true);
         signedStripe(connect, accountEvent, "whsec_connect_fixture").andExpect(status().isNoContent());
         mvc.perform(patch(event + "/publish").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk());
+        signedStripe(connect, accountEvent, "whsec_connect_fixture").andExpect(status().isNoContent());
+        String auditResponse = mvc.perform(get(auditPath).header(HttpHeaders.AUTHORIZATION, owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[?(@.action == 'FINANCIAL_STATUS_CHANGED')].actorType").value("STRIPE"))
+                .andExpect(jsonPath("$.content[?(@.action == 'FINANCIAL_STATUS_CHANGED')].previousValue").value("PENDING"))
+                .andExpect(jsonPath("$.content[?(@.action == 'FINANCIAL_STATUS_CHANGED')].newValue").value("APPROVED"))
+                .andExpect(jsonPath("$.content[?(@.action == 'EVENT_PUBLISHED')].resourceId").value(id))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(auditResponse).doesNotContain(account, "connect.stripe.com");
         when(stripe.checkout(any(UUID.class), org.mockito.ArgumentMatchers.eq(5000L),
                 org.mockito.ArgumentMatchers.eq(PaymentMethod.PIX), org.mockito.ArgumentMatchers.eq(account)))
                 .thenReturn(new StripeGateway.Session("cs_test_pix_fixture", "https://checkout.stripe.com/c/pay/test"));

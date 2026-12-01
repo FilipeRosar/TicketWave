@@ -6,6 +6,7 @@ import static com.projeto.ticket_wave.modules.organizations.domain.OrganizationM
 
 public enum OrganizationPermission {
     MANAGE_MEMBERS(OWNER),
+    READ_AUDIT(OWNER),
     READ_MEMBERS(OWNER, ADMIN),
     EDIT_COMMERCIAL_PROFILE(OWNER),
     READ_EVENTS(OWNER, ADMIN, OPERADOR),

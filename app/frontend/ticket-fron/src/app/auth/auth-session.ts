@@ -5,7 +5,7 @@ import { StripeApi } from '../api/stripe-api';
 import type { CheckoutRequest } from '../interfaces/checkout';
 import { AuthApi } from '../api/auth-api';
 import { OrganizationApi } from '../api/organization-api';
-import type { CommercialProfile, CreateOrganization } from '../interfaces/organization';
+import type { CommercialProfile, CreateOrganization, PublicOrganizationSettings } from '../interfaces/organization';
 import { EventsApi } from '../api/events-api';
 import { ParticipantProfileApi } from '../api/participant-profile-api';
 import type { Profile, Registration, Tokens } from '../interfaces/auth';
@@ -89,6 +89,10 @@ export class AuthSession {
     return this.organizations.list(this.accessToken());
   }
 
+  listOrganizationAudit(id: string, page: number) {
+    return this.organizations.audit(this.accessToken(), id, page);
+  }
+
   getOrganizationContext(id: string) {
     return this.organizations.context(this.accessToken(), id);
   }
@@ -103,6 +107,10 @@ export class AuthSession {
 
   saveCommercialProfile(id: string, profile: CommercialProfile) {
     return this.organizations.save(this.accessToken(), id, profile);
+  }
+
+  savePublicOrganizationProfile(id: string, settings: PublicOrganizationSettings) {
+    return this.organizations.savePublicProfile(this.accessToken(), id, settings);
   }
 
   listPublishedEvents(page: number) {

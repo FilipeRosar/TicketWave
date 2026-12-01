@@ -16,7 +16,9 @@ import com.projeto.ticket_wave.modules.events.application.port.EventRepository;
 import com.projeto.ticket_wave.modules.events.application.port.VenueRepository;
 import com.projeto.ticket_wave.modules.identity.domain.entity.User;
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationAuditService;
 import com.projeto.ticket_wave.modules.organizations.application.service.OrganizationOnboardingService;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationAuditAction;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationPermission;
 import com.projeto.ticket_wave.modules.organizations.infrastructure.security.OrganizationAccess;
 import com.projeto.ticket_wave.modules.ticketing.infrastructure.persistence.CheckoutBatchRepository;
@@ -54,6 +56,7 @@ public class EventService {
     private final CurrentUser currentUser;
 
     private final OrganizationOnboardingService organizations;
+    private final OrganizationAuditService audit;
     private final OrganizationAccess organizationAccess;
     private final CheckoutBatchRepository ticketBatches;
 
@@ -88,7 +91,7 @@ public class EventService {
         event.setTotalFavorites(0);
         event.validateDates();
 
-        return eventMapper.toResponse(eventRepository.save(event));
+        return saveAudited(event, OrganizationAuditAction.EVENT_CREATED);
     }
 
     @Transactional
@@ -123,7 +126,7 @@ public class EventService {
                     .orElseThrow(() -> new NotFoundException("Local não encontrado"));
             event.setVenue(venue);
         }
-        return eventMapper.toResponse(eventRepository.save(event));
+        return saveAudited(event, OrganizationAuditAction.EVENT_UPDATED);
     }
     public EventResponse publishEvent(UUID id) {
         Event event = findManagedEvent(id);
@@ -132,14 +135,20 @@ public class EventService {
         if (event.getTicketPrice().signum() > 0 || ticketBatches.allocated(id) > 0) {
             organizations.requireFinancialApproval(event.getOrganizationId());
         }
-        return eventMapper.toResponse(eventRepository.save(event));
+        return saveAudited(event, OrganizationAuditAction.EVENT_PUBLISHED);
     }
 
     public EventResponse cancelEvent(UUID id) {
         Event event = findManagedEvent(id);
         if (event.getEventStatus() == EventStatus.CANCELLED) return eventMapper.toResponse(event);
         event.cancel();
-        return eventMapper.toResponse(eventRepository.save(event));
+        return saveAudited(event, OrganizationAuditAction.EVENT_CANCELLED);
+    }
+
+    private EventResponse saveAudited(Event event, OrganizationAuditAction action) {
+        Event saved = eventRepository.save(event);
+        audit.record(saved.getOrganizationId(), action, saved.getId());
+        return eventMapper.toResponse(saved);
     }
 
     public EventResponse findVisibleById(UUID id) {
@@ -164,6 +173,7 @@ public class EventService {
         Event event = findManagedEvent(id);
         event.requireDeletable();
         eventRepository.delete(event);
+        audit.record(event.getOrganizationId(), OrganizationAuditAction.EVENT_DELETED, event.getId());
     }
 
     public Page<EventSummaryResponse> findMyEvents(UUID organizationId, Pageable pageable) {

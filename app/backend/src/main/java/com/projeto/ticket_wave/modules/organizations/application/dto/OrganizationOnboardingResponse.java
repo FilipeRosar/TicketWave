@@ -20,6 +20,8 @@ public record OrganizationOnboardingResponse(
         VerificationStatus verificationStatus,
         VerificationReason verificationReason,
         boolean documentAvailable,
+        String publicSlug,
+        String logoUrl,
         List<String> pending
 ) {
 }

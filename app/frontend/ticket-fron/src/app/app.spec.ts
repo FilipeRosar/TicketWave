@@ -297,6 +297,41 @@ describe('Navegação do TicketWave', () => {
     http.verify();
   });
 
+  it('abre a página pública do organizador sem login e navega pelos eventos', async () => {
+    const harness = await RouterTestingHarness.create('/organizadores/agenda-litoral');
+    const http = TestBed.inject(HttpTestingController);
+    const profileUrl = '/v1/api/public/organizations/agenda-litoral';
+    const request = http.expectOne(profileUrl + '?page=0');
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    const profile = {
+      slug: 'agenda-litoral', commercialName: 'Agenda Litoral', description: 'Encontros no litoral',
+      logoUrl: 'https://assets.example.test/logo.png',
+      events: {
+        content: [{ slug: 'encontro', title: 'Encontro publicado', shortDescription: 'Resumo', startDate: '2099-01-01T10:00:00' }],
+        pageNumber: 0, hasPrevious: false, hasNext: true,
+      },
+    };
+    request.flush(profile);
+    harness.detectChanges();
+    const page = harness.routeNativeElement!;
+    expect(page.querySelector('h1')?.textContent).toBe('Agenda Litoral');
+    expect(page.querySelector('img')?.getAttribute('src')).toBe(profile.logoUrl);
+    expect(page.textContent).toContain('Encontro publicado');
+
+    await harness.navigateByUrl('/organizadores/agenda-litoral?pagina=1');
+    http.expectOne(profileUrl + '?page=1').flush({
+      ...profile, events: { content: [], pageNumber: 1, hasPrevious: true, hasNext: false },
+    });
+    harness.detectChanges();
+    expect(page.textContent).toContain('Nenhum evento nesta página.');
+
+    await harness.navigateByUrl('/organizadores/ausente?pagina=1');
+    http.expectOne('/v1/api/public/organizations/ausente?page=1').flush(null, { status: 404, statusText: 'Not Found' });
+    harness.detectChanges();
+    expect(page.querySelector('h1')?.textContent).toBe('Página do organizador não encontrada');
+    http.verify();
+  });
+
   it('retoma o perfil comercial e as pendências da organização', async () => {
     const http = TestBed.inject(HttpTestingController);
     const session = TestBed.inject(AuthSession);
@@ -369,7 +404,28 @@ describe('Navegação do TicketWave', () => {
     await render();
     expect(harness.routeNativeElement!.querySelector('section[aria-labelledby="verification-title"]')!.textContent)
       .toContain('Em análise');
+    const publicForm = harness.routeNativeElement!.querySelector<HTMLInputElement>('#public-slug')!.form!;
+    (publicForm.elements.namedItem('slug') as HTMLInputElement).value = 'agenda-da-cidade';
+    (publicForm.elements.namedItem('logoUrl') as HTMLInputElement).value = 'https://assets.example.test/logo.png';
+    publicForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const publish = http.expectOne(path + '/organization-one/public-profile');
+    expect(publish.request.body).toEqual({ slug: 'agenda-da-cidade', logoUrl: 'https://assets.example.test/logo.png' });
+    publish.flush({ ...saved, publicSlug: 'agenda-da-cidade', logoUrl: 'https://assets.example.test/logo.png' });
+    await render();
+    expect(harness.routeNativeElement!.querySelector('a[href="/organizadores/agenda-da-cidade"]')?.textContent)
+      .toBe('Ver página pública');
+
     const organizer = harness.routeNativeElement!;
+    organizer.querySelector<HTMLButtonElement>('app-organization-audit button')!.click();
+    const audit = http.expectOne(path + '/organization-one/audit?page=0');
+    expect(audit.request.headers.get('Authorization')).toBe('Bearer access');
+    audit.flush({ content: [{
+      id: 'audit-one', organizationId: 'organization-one', actorId: null, actorType: 'STRIPE',
+      action: 'FINANCIAL_STATUS_CHANGED', resourceId: 'organization-one', occurredAt: '2026-12-01T00:00:00Z',
+      result: 'SUCCESS', previousValue: 'PENDING', newValue: 'APPROVED',
+    }], pageNumber: 0, hasPrevious: false, hasNext: false });
+    await render();
+    expect(organizer.querySelector('app-organization-audit')?.textContent).toContain('Status financeiro alterado');
     const choose = (index: number) => organizer.querySelectorAll<HTMLButtonElement>('.organization')[index].click();
     choose(1);
     const selection = http.expectOne(collaboratorPath);
@@ -377,6 +433,7 @@ describe('Navegação do TicketWave', () => {
     selection.flush({ organization: collaboratorContext, onboarding: null });
     await render();
     expect(organizer.textContent).toContain('Organização ativa · Administrador');
+    expect(organizer.querySelector('app-organization-audit')).toBeNull();
     expect(organizer.textContent).not.toContain('Gerar convite');
     expect(organizer.querySelector('#commercial-name')).toBeNull();
 

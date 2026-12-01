@@ -59,6 +59,12 @@ public class OrganizationJpaEntity extends JpaBaseEntity {
 
     private UUID verificationRequestedBy;
 
+    @Column(name = "public_slug", length = 80)
+    private String publicSlug;
+
+    @Column(name = "logo_url", length = 2048)
+    private String logoUrl;
+
     @Column(name = "stripe_account_id")
     private String stripeAccountId;
 
@@ -88,6 +94,11 @@ public class OrganizationJpaEntity extends JpaBaseEntity {
         commercialName = name;
         contactEmail = email;
         commercialDescription = description;
+    }
+
+    public void updatePublicProfile(String slug, String logoUrl) {
+        this.publicSlug = slug;
+        this.logoUrl = logoUrl;
     }
 
     public OrganizationJpaEntity(String name, OrganizationType type, byte[] documentCiphertext) {

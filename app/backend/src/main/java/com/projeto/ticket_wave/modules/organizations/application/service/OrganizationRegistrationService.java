@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.organizations.application.service;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationAuditAction;
 import com.projeto.ticket_wave.modules.organizations.application.dto.CreateOrganizationRequest;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationResponse;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationDocument;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OrganizationRegistrationService {
     private final CurrentUser currentUser;
+    private final OrganizationAuditService audit;
     private final OrganizationDocumentEncryption encryption;
     private final OrganizationJpaRepository organizations;
     private final OrganizationMemberJpaRepository members;
@@ -30,6 +32,8 @@ public class OrganizationRegistrationService {
                 request.name().strip(), request.type(), encryption.encrypt(document)));
         var membership = members.saveAndFlush(new OrganizationMemberJpaEntity(
                 organization.getId(), ownerId, OrganizationMemberRole.OWNER));
+        audit.recordChange(organization.getId(), OrganizationAuditAction.MEMBER_JOINED, membership.getId(),
+                null, membership.getRole());
         return new OrganizationResponse(organization.getId(), organization.getName(), organization.getType(),
                 organization.getStatus(), membership.getRole());
     }

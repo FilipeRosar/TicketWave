@@ -14,6 +14,8 @@ export const routes: Routes = [
   { path: 'redefinir-senha', component: PasswordResetPage, data: { mode: 'reset' }, title: 'Redefinir senha | TicketWave' },
   { path: 'convite', component: InvitationPage, title: 'Convite | TicketWave' },
   { path: 'organizador', component: OrganizerPage, title: 'Central do organizador | TicketWave' },
+  { path: 'organizadores/:slug', loadComponent: () => import('./organizer/public-organization-page')
+    .then(module => module.PublicOrganizationPage), title: 'Organizador | TicketWave' },
   { path: 'conta', component: AccountPage, title: 'Minha conta | TicketWave' },
   { path: '**', redirectTo: '' },
 ];

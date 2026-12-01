@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.organizations.application.service;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationAuditAction;
 import com.projeto.ticket_wave.modules.identity.application.port.UserRepository;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationMemberResponse;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
@@ -28,6 +29,7 @@ import static com.projeto.ticket_wave.modules.organizations.domain.OrganizationS
 @RequiredArgsConstructor
 public class OrganizationMembershipService {
     private final CurrentUser currentUser;
+    private final OrganizationAuditService audit;
     private final OrganizationAccess access;
     private final OrganizationJpaRepository organizations;
     private final OrganizationMemberJpaRepository members;
@@ -49,7 +51,11 @@ public class OrganizationMembershipService {
                 .filter(existing -> existing.getStatus() == ACTIVE)
                 .orElseThrow(() -> new NotFoundException("Vínculo ativo não encontrado. Envie um convite para adicionar a conta."));
         if (role != OWNER) requireAnotherOwner(member);
+        var before = member.getRole();
         member.activate(role);
+        if (before != role) {
+            audit.recordChange(organizationId, OrganizationAuditAction.MEMBER_ROLE_CHANGED, member.getId(), before, role);
+        }
         return new OrganizationMemberResponse(userId, user.getName(), member.getRole(), member.getStatus());
     }
 
@@ -60,7 +66,11 @@ public class OrganizationMembershipService {
         var member = members.findByOrganizationIdAndUserId(organizationId, userId)
                 .orElseThrow(() -> new NotFoundException("Vínculo não encontrado."));
         requireAnotherOwner(member);
-        member.deactivate();
+        if (member.getStatus() == ACTIVE) {
+            member.deactivate();
+            audit.recordChange(organizationId, OrganizationAuditAction.MEMBER_REVOKED, member.getId(),
+                    ACTIVE, member.getStatus());
+        }
     }
 
     private void lockOrganization(UUID organizationId) {

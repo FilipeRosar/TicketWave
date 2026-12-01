@@ -1,3 +1,4 @@
+import { OrganizationAudit } from './organization-audit';
 import { OrganizationTeam } from './organization-team';
 import { redirectToStripe } from '../api/stripe-redirect';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -9,7 +10,7 @@ import { ThemeToggle } from '../theme/theme-toggle';
 
 @Component({
   selector: 'app-organizer-page',
-  imports: [RouterLink, ThemeToggle, OrganizationTeam],
+  imports: [RouterLink, ThemeToggle, OrganizationTeam, OrganizationAudit],
   templateUrl: './organizer-page.html',
   styleUrl: './organizer-page.css',
 })
@@ -138,6 +139,31 @@ export class OrganizerPage implements OnInit {
     }
   }
 
+  protected async savePublicProfile(event: SubmitEvent, form: HTMLFormElement, id: string): Promise<void> {
+    event.preventDefault();
+    if (this.busy()) return;
+    const data = new FormData(form);
+    this.busy.set(true);
+    this.error.set('');
+    this.message.set('');
+    try {
+      const updated = await this.session.savePublicOrganizationProfile(id, {
+        slug: this.field(data, 'slug'),
+        logoUrl: this.field(data, 'logoUrl'),
+      });
+      this.active.update(context => context?.organization.id === id ? { ...context, onboarding: updated } : context);
+      this.message.set(updated.publicSlug ? 'Página pública salva.' : 'Página pública desativada.');
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 409) {
+        this.error.set('Esse endereço já está em uso ou a organização foi alterada. Confira os dados e tente novamente.');
+      } else {
+        await this.handleContextError(error);
+      }
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   protected async submitVerification(event: SubmitEvent, form: HTMLFormElement, id: string): Promise<void> {
     event.preventDefault();
     if (this.busy()) return;
@@ -177,7 +203,7 @@ export class OrganizerPage implements OnInit {
     }
   }
 
-  protected async revalidateTeamContext(error: HttpErrorResponse): Promise<void> {
+  protected async revalidateContext(error: HttpErrorResponse): Promise<void> {
     if (!this.busy()) await this.handleContextError(error);
   }
 

@@ -4,6 +4,7 @@ import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationContextResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationOnboardingResponse;
 import com.projeto.ticket_wave.modules.organizations.application.dto.UpdateCommercialProfileRequest;
+import com.projeto.ticket_wave.modules.organizations.application.dto.UpdatePublicOrganizationRequest;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationFinancialStatus;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationStatus;
@@ -18,6 +19,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -59,6 +62,31 @@ public class OrganizationOnboardingService {
         return toResponse(organization);
     }
 
+    @Transactional
+    @PreAuthorize("@organizationAccess.allowed(#organizationId, 'EDIT_COMMERCIAL_PROFILE')")
+    public OrganizationOnboardingResponse updatePublicProfile(UUID organizationId, UpdatePublicOrganizationRequest request) {
+        var organization = organizations.findById(organizationId).orElseThrow(this::forbidden);
+        if (request.slug() != null && organization.getCommercialName() == null) {
+            throw new BusinessException("Preencha o nome comercial antes de publicar a página.");
+        }
+        String logo = clean(request.logoUrl());
+        if (logo != null) validateLogoUrl(logo);
+        organization.updatePublicProfile(request.slug(), logo);
+        return toResponse(organization);
+    }
+
+    private void validateLogoUrl(String url) {
+        try {
+            var uri = new URI(url);
+            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
+                return;
+            }
+        } catch (URISyntaxException ignored) {
+            // Report malformed and unsupported URLs with the same validation message.
+        }
+        throw new BusinessException("Informe uma URL HTTPS válida para o logo.");
+    }
+
     public UUID eventOrganization(UUID requestedId, UUID userId) {
         if (requestedId != null) {
             access.require(requestedId, userId, EDIT_DRAFTS);
@@ -90,7 +118,8 @@ public class OrganizationOnboardingService {
         return new OrganizationOnboardingResponse(organization.getId(), organization.getName(), organization.getType(),
                 organization.getCommercialName(), organization.getContactEmail(), organization.getCommercialDescription(),
                 organization.getFinancialStatus(), organization.getVerificationStatus(), organization.getVerificationReason(),
-                organization.getDocumentCiphertext() != null, List.copyOf(pending));
+                organization.getDocumentCiphertext() != null, organization.getPublicSlug(), organization.getLogoUrl(),
+                List.copyOf(pending));
     }
 
     private String clean(String value) {

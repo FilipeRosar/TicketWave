@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.organizations.application.service;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationAuditAction;
 import com.projeto.ticket_wave.modules.organizations.application.dto.OrganizationMemberResponse;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationPermission;
@@ -33,6 +34,7 @@ import java.util.UUID;
 public class OrganizationInvitationService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final CurrentUser currentUser;
+    private final OrganizationAuditService audit;
     private final OrganizationAccess access;
     private final OrganizationJpaRepository organizations;
     private final OrganizationInvitationJpaRepository invitations;
@@ -61,10 +63,11 @@ public class OrganizationInvitationService {
         RANDOM.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         Instant expiration = now.plus(Duration.ofHours(48));
-        invitations.save(new OrganizationInvitationJpaEntity(organizationId, issuer, email,
+        var invitation = invitations.save(new OrganizationInvitationJpaEntity(organizationId, issuer, email,
                 request.role(), digest(token), expiration));
         String link = UriComponentsBuilder.fromUriString(frontendUrl).pathSegment("convite").fragment(token)
                 .build().toUriString();
+        audit.recordChange(organizationId, OrganizationAuditAction.MEMBER_INVITED, invitation.getId(), null, request.role());
         return new InvitationLink(link, expiration);
     }
 
@@ -87,9 +90,12 @@ public class OrganizationInvitationService {
         if (membership.getId() != null && membership.getStatus() == OrganizationStatus.ACTIVE) {
             throw new ConflictException("Sua conta já possui um vínculo ativo com a organização.");
         }
+        var previousRole = membership.getId() == null ? null : membership.getRole();
         membership.activate(invitation.getRole());
         members.save(membership);
         invitation.accept(Instant.now());
+        audit.recordChange(organizationId, OrganizationAuditAction.MEMBER_JOINED, membership.getId(),
+                previousRole, membership.getRole());
         return new OrganizationMemberResponse(user.getId(), user.getName(), membership.getRole(), membership.getStatus());
     }
 

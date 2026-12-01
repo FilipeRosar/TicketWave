@@ -4,6 +4,7 @@ import com.projeto.ticket_wave.modules.events.application.dto.EventReportRow;
 import com.projeto.ticket_wave.modules.events.infrastructure.persistence.entity.EventJpaEntity;
 import com.projeto.ticket_wave.modules.events.domain.enums.EventStatus;
 import com.projeto.ticket_wave.modules.events.domain.enums.EventType;
+import com.projeto.ticket_wave.modules.organizations.application.dto.PublicOrganizationResponse.PublicEvent;
 import com.projeto.ticket_wave.modules.organizations.domain.OrganizationMemberRole;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -35,6 +36,15 @@ public interface EventJpaRepository extends JpaRepository<EventJpaEntity, UUID>,
                   AND member.role IN :roles AND member.status = 'ACTIVE'
             )
             """;
+
+    @Query("""
+            SELECT new com.projeto.ticket_wave.modules.organizations.application.dto.PublicOrganizationResponse$PublicEvent(
+                e.slug, e.title, e.shortDescription, e.startDate)
+            FROM Event e
+            WHERE e.organizationId = :organizationId AND e.published = true AND e.eventStatus = 'PUBLISHED'
+            ORDER BY e.startDate, e.id
+            """)
+    Page<PublicEvent> findPublicByOrganization(UUID organizationId, Pageable pageable);
 
     @Query("SELECT e FROM Event e WHERE e.id = :id AND " + MANAGED_ORGANIZATION)
     Optional<EventJpaEntity> findManagedEvent(UUID id, UUID userId, Set<OrganizationMemberRole> roles);

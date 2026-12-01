@@ -1,6 +1,7 @@
 package com.projeto.ticket_wave.modules.organizations.application.service;
 
 import com.projeto.ticket_wave.modules.identity.application.port.CurrentUser;
+import com.projeto.ticket_wave.modules.organizations.domain.OrganizationAuditAction;
 import com.projeto.ticket_wave.modules.organizations.application.dto.VerificationDecision;
 import com.projeto.ticket_wave.modules.organizations.application.dto.VerificationSubmission;
 import com.projeto.ticket_wave.modules.organizations.application.dto.VerificationSummary;
@@ -29,6 +30,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class OrganizationVerificationService {
     private final CurrentUser currentUser;
+    private final OrganizationAuditService audit;
     private final OrganizationAccess access;
     private final OrganizationJpaRepository organizations;
     private final OrganizationMemberJpaRepository members;
@@ -54,6 +56,7 @@ public class OrganizationVerificationService {
         }
         organization.submitVerification(actor, replacement);
         history.save(new VerificationHistoryJpaEntity(id, actor, before, VerificationStatus.IN_REVIEW, null));
+        audit.recordChange(id, OrganizationAuditAction.VERIFICATION_SUBMITTED, id, before, VerificationStatus.IN_REVIEW);
         return summary(organization);
     }
 
@@ -78,6 +81,7 @@ public class OrganizationVerificationService {
         }
         organization.decideVerification(result, request.reason());
         history.save(new VerificationHistoryJpaEntity(id, actor, VerificationStatus.IN_REVIEW, result, request.reason()));
+        audit.recordChange(id, OrganizationAuditAction.VERIFICATION_REVIEWED, id, VerificationStatus.IN_REVIEW, result);
         return summary(organization);
     }
 

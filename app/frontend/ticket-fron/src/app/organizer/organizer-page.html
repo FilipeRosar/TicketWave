@@ -125,11 +125,32 @@
                   <button class="primary" type="submit" [disabled]="busy()">Salvar perfil comercial</button>
                 </form>
               </section>
+              <section class="panel">
+                <h2>Página pública</h2>
+                @if (organization.publicSlug && organization.commercialName) {
+                  <a [routerLink]="['/organizadores', organization.publicSlug]">Ver página pública</a>
+                }
+                @if (!organization.commercialName) {
+                  <p class="hint">Salve um nome comercial para publicar a página.</p>
+                }
+                <form #publicProfile (submit)="savePublicProfile($event, publicProfile, organization.id)">
+                  <label for="public-slug">Endereço da página</label>
+                  <input id="public-slug" name="slug" maxlength="80" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                    placeholder="eventos-da-cidade" [value]="organization.publicSlug ?? ''">
+                  <p class="hint">Deixe o endereço em branco para desativar a página.</p>
+                  <label for="public-logo">URL HTTPS do logo</label>
+                  <input id="public-logo" name="logoUrl" type="url" maxlength="2048" [value]="organization.logoUrl ?? ''">
+                  <button class="primary" type="submit" [disabled]="busy()">Salvar página pública</button>
+                </form>
+              </section>
             }
             @if (context.organization.role === 'OWNER' || context.organization.role === 'ADMIN') {
               @for (id of [context.organization.id]; track id) {
                 <app-organization-team [organizationId]="id" [canManage]="context.organization.role === 'OWNER'"
-                  (accessRejected)="revalidateTeamContext($event)" />
+                  (accessRejected)="revalidateContext($event)" />
+                @if (context.organization.role === 'OWNER') {
+                  <app-organization-audit [organizationId]="id" (accessRejected)="revalidateContext($event)" />
+                }
               }
             }
           }

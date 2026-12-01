@@ -42,7 +42,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/v1/api/stripe/webhooks/checkout", "/v1/api/stripe/webhooks/connect").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/v1/api/auth/google/challenge").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/v1/api/auth/google/challenge",
+                                "/v1/api/public/organizations/{slug}").permitAll()
                         .requestMatchers(HttpMethod.POST, "/v1/api/auth/google").permitAll()
                         .requestMatchers(HttpMethod.POST, "/v1/api/auth/forgot-password", "/v1/api/auth/reset-password").permitAll()
                         .requestMatchers(

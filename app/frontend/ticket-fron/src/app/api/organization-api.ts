@@ -1,8 +1,9 @@
+import type { OrganizationAuditPage } from '../interfaces/organization-audit';
 import type { OrganizationInvitation, OrganizationMember, OrganizationRole } from '../interfaces/organization-member';
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import type { ActiveOrganizationContext, CommercialProfile, CreateOrganization, OrganizationContext, OrganizationOnboarding, VerificationSummary } from '../interfaces/organization';
+import type { ActiveOrganizationContext, CommercialProfile, CreateOrganization, OrganizationContext, OrganizationOnboarding, PublicOrganization, PublicOrganizationSettings, VerificationSummary } from '../interfaces/organization';
 
 const url = '/v1/api/organizations';
 
@@ -28,6 +29,18 @@ export class OrganizationApi {
     return firstValueFrom(this.http.put<OrganizationOnboarding>(
       `${url}/${encodeURIComponent(id)}/commercial-profile`, profile, this.options(accessToken),
     ));
+  }
+
+  savePublicProfile(accessToken: string, id: string, settings: PublicOrganizationSettings) {
+    return firstValueFrom(this.http.put<OrganizationOnboarding>(
+      `${url}/${encodeURIComponent(id)}/public-profile`, settings, this.options(accessToken),
+    ));
+  }
+
+  publicProfile(slug: string, page: number) {
+    return this.http.get<PublicOrganization>(`/v1/api/public/organizations/${encodeURIComponent(slug)}`, {
+      params: { page },
+    });
   }
 
   submitVerification(accessToken: string, id: string, document?: string): Promise<VerificationSummary> {
@@ -58,6 +71,12 @@ export class OrganizationApi {
   revokeMember(token: string, id: string, userId: string) {
     return firstValueFrom(this.http.delete<void>(
       `${url}/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, this.options(token)));
+  }
+
+  audit(accessToken: string, id: string, page: number) {
+    return firstValueFrom(this.http.get<OrganizationAuditPage>(`${url}/${encodeURIComponent(id)}/audit`, {
+      ...this.options(accessToken), params: { page },
+    }));
   }
 
   private options(accessToken: string) {
